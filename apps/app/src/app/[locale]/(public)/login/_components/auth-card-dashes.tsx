@@ -70,4 +70,3 @@ export function AuthCardDashes(): React.JSX.Element {
     </>
   );
 }
-

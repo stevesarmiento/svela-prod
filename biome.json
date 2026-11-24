@@ -21,7 +21,8 @@
       "**/convex/_generated/**",
       "**/.react-email/**",
       "**/src/lib/number-flow/**",
-      "**/src/components/number-flow.tsx"
+      "**/src/components/number-flow.tsx",
+      "**/src/components/stageshow/kit/**"
     ],
     "enabled": true,
     "rules": {

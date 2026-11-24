@@ -5,30 +5,31 @@ import { CommandSearchPillShell } from "@/components/navigation/command-search-p
 import { CommandSearchTrigger } from "@/components/navigation/command-search-trigger";
 import { DockShell } from "@/components/navigation/navigation-dock";
 import { NavigationItemButton } from "@/components/navigation/navigation-item-button";
-import { TopNavAvatarButton, getRouteGreeting } from "@/components/navigation/top-nav";
-import { TopNavShell } from "@/components/navigation/top-nav-shell";
-import { getShortcutForRoute } from "@/lib/keyboard-shortcuts";
 import {
-  bottomNavChromeMotionStyle,
-  uiEnterExitTransition,
-} from "@/lib/motion-tokens";
+  TopNavAvatarButton,
+  getRouteGreeting,
+} from "@/components/navigation/top-nav";
+import type { Act } from "@/components/stageshow/kit/act";
+import { Roll } from "@/components/stageshow/kit/motion/Roll";
+import { Stage } from "@/components/stageshow/kit/stage";
+import { Window } from "@/components/stageshow/kit/window";
+import { getShortcutForRoute } from "@/lib/keyboard-shortcuts";
+import { bottomNavChromeMotionStyle } from "@/lib/motion-tokens";
 import { SvelaLogo } from "@v1/ui/svela-logo";
 import { TooltipProvider } from "@v1/ui/tooltip";
-import { AnimatePresence, m, useReducedMotion } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { LoginShowcaseData } from "../_lib/showcase-types";
+import "./login-preview.css";
 import { PreviewOverviewView } from "./preview-overview-view";
 import { PreviewScreenerView } from "./preview-screener-view";
 import { PreviewWatchlistsView } from "./preview-watchlists-view";
 
 type PreviewView = "watchlists" | "screener" | "overview";
 
-const VIEW_CYCLE: ReadonlyArray<PreviewView> = [
-  "watchlists",
-  "screener",
-  "overview",
-];
-const VIEW_ROTATION_MS = 7000;
+interface SceneState {
+  view: PreviewView;
+}
+
 const PREVIEW_USER_NAME = "Steven Sarmiento";
 
 /** Dock tab → preview view. "Compare" has no preview pane (stays inert). */
@@ -44,26 +45,64 @@ const STATIC_TITLES: Record<Exclude<PreviewView, "overview">, string> = {
   screener: "Token Screener",
 };
 
-const viewEnterExit = {
-  initial: { opacity: 0, filter: "blur(4px)" },
-  animate: { opacity: 1, filter: "blur(0px)" },
-  exit: { opacity: 0, filter: "blur(4px)" },
+/** The route each page lives at, for the browser's address bar. */
+const PATHS: Record<PreviewView, string> = {
+  watchlists: "watchlists",
+  screener: "screener",
+  overview: "overview",
 };
+
+/** Empty surface beside the dock, where the cursor rests before its first move. */
+const REST = { x: 1100, y: 1002 };
+
+const INITIAL: SceneState = { view: "watchlists" };
+/** Reduced motion and thumbnails show the payoff: the portfolio overview. */
+const POSTER: SceneState = { view: "overview" };
+
+/**
+ * The story: three pages of one app, each opened from the dock the way a
+ * person would. Watchlists at rest, then the cursor presses Screener, then
+ * Overview (the payoff: the portfolio value, held longest), then Watchlists
+ * again, which is the loop's reset, with a cause. About 13 seconds.
+ */
+async function script(a: Act<SceneState>) {
+  a.mark("watchlists");
+  await a.wait(2600);
+  await a.click({ at: "dock-screener", x: 0.7, y: 0.65 });
+  a.put({ view: "screener" });
+  a.mark("screener");
+  await a.move(park(a));
+  await a.wait(3000);
+  await a.click({ at: "dock-overview", x: 0.7, y: 0.65 });
+  a.put({ view: "overview" });
+  a.mark("overview");
+  await a.move(park(a));
+  await a.wait(3400);
+  await a.click({ at: "dock-watchlists", x: 0.7, y: 0.65 });
+  a.put({ view: "watchlists" });
+  await a.move(REST);
+}
+
+/**
+ * After a press the cursor leaves the button it pressed: the empty band of
+ * window under the dock, just past the search pill, measured so it holds at
+ * every scale.
+ */
+function park(a: Act<SceneState>) {
+  const pill = a.rect("search");
+  return { x: pill.x + pill.width + 48, y: pill.y + pill.height + 14 };
+}
 
 function noop() {}
 
 /**
  * The login page's product preview: the REAL dashboard shell (top nav, page
  * content, dock) rendered from the app's own components over static showcase
- * data. Cycles watchlists → screener → overview; hover pauses; dock switches.
+ * data, framed and choreographed on a stageshow `Stage`.
  */
 export function LoginProductPreview({ data }: { data: LoginShowcaseData }) {
-  const [view, setView] = useState<PreviewView>("watchlists");
-  const [rotationEpoch, setRotationEpoch] = useState(0);
   const [mounted, setMounted] = useState(false);
   const [greeting, setGreeting] = useState<string | null>(null);
-  const pausedRef = useRef(false);
-  const shouldReduceMotion = useReducedMotion();
 
   // Client-only bits: canvas charts + time-of-day greeting (hydration-safe,
   // same pattern as TopNav).
@@ -72,122 +111,103 @@ export function LoginProductPreview({ data }: { data: LoginShowcaseData }) {
     setGreeting(getRouteGreeting());
   }, []);
 
-  useEffect(() => {
-    if (shouldReduceMotion) return;
-
-    const timer = window.setInterval(() => {
-      if (pausedRef.current || document.hidden) return;
-      setView((current) => {
-        const nextIndex = (VIEW_CYCLE.indexOf(current) + 1) % VIEW_CYCLE.length;
-        return VIEW_CYCLE[nextIndex] ?? "watchlists";
-      });
-    }, VIEW_ROTATION_MS);
-
-    return () => window.clearInterval(timer);
-    // rotationEpoch restarts the interval after a manual dock selection.
-  }, [shouldReduceMotion, rotationEpoch]);
-
-  const selectView = (next: PreviewView) => {
-    setView(next);
-    setRotationEpoch((epoch) => epoch + 1);
-  };
-
   const firstName = PREVIEW_USER_NAME.split(" ")[0] ?? PREVIEW_USER_NAME;
-  const title =
-    view === "overview"
-      ? `${greeting ?? "Good morning"}, ${firstName}`
-      : STATIC_TITLES[view];
 
   return (
     <TooltipProvider>
-      <div
-        aria-label="A preview of the aggr.watch interface cycling through the watchlists, screener, and overview views"
-        className="dark relative h-[calc(100dvh-6rem)] max-h-[900px] w-full overflow-hidden rounded-[24px] border border-white/10 bg-zinc-950 text-white shadow-2xl font-diatype"
-        onMouseEnter={() => {
-          pausedRef.current = true;
-        }}
-        onMouseLeave={() => {
-          pausedRef.current = false;
-        }}
-        // Sample UI: swallow every link/row click so nothing navigates away
-        // from the login page (next/link bails when defaultPrevented).
-        onClickCapture={(event) => {
-          const target = event.target as HTMLElement | null;
-          if (target?.closest("[data-preview-dock='true']")) return;
-          event.preventDefault();
-        }}
+      <Stage<SceneState>
+        width={1584}
+        height={1048}
+        fill
+        theme="dark"
+        initial={INITIAL}
+        poster={POSTER}
+        script={script}
+        cursor={{ at: REST, style: "large" }}
+        tokens={{ "--ss-font": "var(--font-abc-diatype), sans-serif" }}
+        className="lp"
       >
-        <div className="flex h-full flex-col max-w-[1440px] mx-auto">
-          <TopNavShell
-            leftSlot={
-              <>
-                <span className="opacity-50">
-                  <SvelaLogo width={25} height={25} adaptive={true} />
+        {(s) => {
+          const title =
+            s.view === "overview"
+              ? `${greeting ?? "Good morning"}, ${firstName}`
+              : STATIC_TITLES[s.view];
+          return (
+            <Window
+              aria-label="A preview of the aggr.watch interface: the watchlists, screener and overview pages, opened from the dock"
+              className="lp-win"
+              url={
+                <>
+                  aggr.watch/<Roll>{PATHS[s.view]}</Roll>
+                </>
+              }
+              urlShape="pill"
+              body={{
+                className: "lp-screen dark font-diatype text-white",
+                // Sample UI: swallow every link/row click so nothing navigates
+                // away from the login page (next/link bails when defaultPrevented).
+                onClickCapture: (event) => event.preventDefault(),
+              }}
+            >
+              <header className="lp-head">
+                <span className="lp-logo">
+                  <SvelaLogo width={20} height={20} adaptive={true} />
                 </span>
-                <span className="text-xl font-diatype-bold text-zinc-950 dark:text-white">
-                  {title}
+                <span className="lp-title font-diatype-bold">
+                  <Roll>{title}</Roll>
                 </span>
-              </>
-            }
-            rightSlot={<TopNavAvatarButton displayName={PREVIEW_USER_NAME} />}
-          />
+                <span className="lp-avatar">
+                  <TopNavAvatarButton displayName={PREVIEW_USER_NAME} />
+                </span>
+              </header>
 
-          <main className="flex min-h-0 w-full flex-grow pb-20">
-            <AnimatePresence mode="wait" initial={false}>
-              <m.div
-                key={view}
-                className="w-full"
-                initial={shouldReduceMotion ? false : viewEnterExit.initial}
-                animate={viewEnterExit.animate}
-                exit={shouldReduceMotion ? undefined : viewEnterExit.exit}
-                transition={uiEnterExitTransition(shouldReduceMotion)}
-              >
-                {view === "watchlists" ? (
-                  <PreviewWatchlistsView
-                    watchlists={data.watchlists}
-                    chartsReady={mounted}
-                  />
-                ) : null}
-                {view === "screener" ? (
-                  <PreviewScreenerView
-                    coins={data.screenerCoins}
-                    trailById={data.screenerTrailById}
-                    generatedAtMs={data.generatedAtMs}
-                  />
-                ) : null}
-                {view === "overview" ? (
-                  <PreviewOverviewView
-                    overview={data.overview}
-                    generatedAtMs={data.generatedAtMs}
-                  />
-                ) : null}
-              </m.div>
-            </AnimatePresence>
-          </main>
-        </div>
+              <div className="lp-body">
+                <div className="lp-zoom">
+                  <div
+                    className="lp-view lp-view--watchlists"
+                    data-on={s.view === "watchlists" || undefined}
+                  >
+                    <PreviewWatchlistsView
+                      watchlists={data.watchlists}
+                      chartsReady={mounted}
+                    />
+                  </div>
+                  <div
+                    className="lp-view lp-view--screener"
+                    data-on={s.view === "screener" || undefined}
+                  >
+                    <PreviewScreenerView
+                      coins={data.screenerCoins}
+                      trailById={data.screenerTrailById}
+                    />
+                  </div>
+                  <div
+                    className="lp-view lp-view--overview"
+                    data-on={s.view === "overview" || undefined}
+                  >
+                    <PreviewOverviewView
+                      overview={data.overview}
+                      generatedAtMs={data.generatedAtMs}
+                    />
+                  </div>
+                </div>
+              </div>
 
-        <PreviewDock view={view} onSelect={selectView} />
-      </div>
+              <PreviewDock view={s.view} />
+            </Window>
+          );
+        }}
+      </Stage>
     </TooltipProvider>
   );
 }
 
-/** `BottomNav` chrome: dock + search pill, positioned inside the frame. */
-function PreviewDock({
-  view,
-  onSelect,
-}: {
-  view: PreviewView;
-  onSelect: (view: PreviewView) => void;
-}) {
+/** `BottomNav` chrome: dock + search pill, where the product puts them. */
+function PreviewDock({ view }: { view: PreviewView }) {
   return (
-    <nav
-      aria-label="Preview navigation"
-      className="dark pointer-events-none absolute inset-x-0 bottom-8 z-30 flex justify-center px-4"
-      data-preview-dock="true"
-    >
+    <nav aria-label="Preview navigation" className="lp-dock">
       <div
-        className="pointer-events-auto relative flex max-w-full shrink-0 flex-nowrap items-center gap-2"
+        className="relative flex max-w-full shrink-0 flex-nowrap items-center gap-2"
         style={bottomNavChromeMotionStyle()}
       >
         <DockShell mode="navigation">
@@ -196,28 +216,33 @@ function PreviewDock({
               const itemView = VIEW_BY_HREF[item.href];
               const isActive = itemView !== undefined && itemView === view;
               return (
-                <NavigationItemButton
+                <span
                   key={item.href}
-                  icon={item.icon}
-                  label={item.title}
-                  tooltipLabel={item.title}
-                  shortcut={getShortcutForRoute(item.href)}
-                  isActive={isActive}
-                  isExactActive={isActive}
-                  onClick={() => {
-                    if (itemView) onSelect(itemView);
-                  }}
-                />
+                  className="lp-dock__target"
+                  data-target={itemView ? `dock-${itemView}` : undefined}
+                >
+                  <NavigationItemButton
+                    icon={item.icon}
+                    label={item.title}
+                    tooltipLabel={item.title}
+                    shortcut={getShortcutForRoute(item.href)}
+                    isActive={isActive}
+                    isExactActive={isActive}
+                    onClick={noop}
+                  />
+                </span>
               );
             })}
           </div>
         </DockShell>
 
-        <CommandSearchPillShell>
-          <div className="flex items-center">
-            <CommandSearchTrigger onOpen={noop} />
-          </div>
-        </CommandSearchPillShell>
+        <div className="lp-search" data-target="search">
+          <CommandSearchPillShell>
+            <div className="flex items-center">
+              <CommandSearchTrigger onOpen={noop} />
+            </div>
+          </CommandSearchPillShell>
+        </div>
       </div>
     </nav>
   );

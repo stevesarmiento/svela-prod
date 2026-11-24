@@ -104,18 +104,19 @@ export default async function Page() {
         aria-label="Product preview"
         className="relative hidden min-h-dvh overflow-hidden bg-[#0d0d0f] text-white lg:block"
         style={{
+          // An engraved landscape in two inks under a dark tint, so the
+          // window reads over it; the asset lives in public/login.
           backgroundImage:
-            'linear-gradient(oklch(0.1297 0.005 285.67 / 0.26), oklch(0.1297 0.005 285.67 / 0.38)), linear-gradient(oklch(1 0 0 / 0.027) 1px, transparent 1px), linear-gradient(90deg, oklch(1 0 0 / 0.027) 1px, transparent 1px), radial-gradient(circle at 74% 32%, oklch(0.4249 0.1358 287.74 / 0.16), transparent 27rem), radial-gradient(circle at 15% 90%, oklch(0.5008 0.1035 56.65 / 0.1), transparent 26rem), url("https://uksgfm3uq5.ufs.sh/f/cflVQmqOSasDH3WhWklGuwJKRyhcQ7TrLvbWPaOqoBSdgH06")',
+            'linear-gradient(oklch(0.1297 0.005 285.67 / 0.34), oklch(0.1297 0.005 285.67 / 0.46)), url("/login/showcase-bg.webp")',
           backgroundPosition: "center",
-          backgroundRepeat:
-            "no-repeat, repeat, repeat, no-repeat, no-repeat, no-repeat",
-          backgroundSize: "auto, 42px 42px, 42px 42px, auto, auto, cover",
+          backgroundRepeat: "no-repeat, no-repeat",
+          backgroundSize: "auto, cover",
         }}
       >
-        <div className="absolute inset-y-0 left-12 flex w-[calc(200%_-_20rem)] items-center">
-          <div className="w-full shrink-0">
-            <LoginProductPreview data={showcase} />
-          </div>
+        {/* The stage fits the pane's width and sits centered in it; the
+            design keeps the window whole, a small gutter from every edge. */}
+        <div className="absolute inset-0 flex items-center">
+          <LoginProductPreview data={showcase} />
         </div>
       </section>
     </main>
