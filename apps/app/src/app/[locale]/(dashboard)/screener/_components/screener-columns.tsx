@@ -14,7 +14,6 @@ import type { ReactNode } from "react";
 import { IconTriangleFill } from "symbols-react";
 import { ScreenerInlineTrailCell } from "./screener-inline-trail-cell";
 import type { ScreenerTableMeta } from "./screener-table-types";
-import { ScreenerTakerVolumeCell } from "./screener-taker-volume-cell";
 
 /**
  * Rows still warming up (no price yet) render skeletons; null in OTHER
@@ -306,24 +305,6 @@ export function createScreenerColumns(
         );
       },
       enableSorting: true,
-    },
-    {
-      id: "takerBuySellVolume",
-      header: () => (
-        <ColumnHeaderTooltip text="Share of taker (market-order) volume that is buys, aggregated across exchanges over the last 24h. Green = net buying pressure.">
-          Order flow (24h)
-        </ColumnHeaderTooltip>
-      ),
-      cell: ({ row }) => (
-        <div className="flex min-w-0 w-full items-center justify-end">
-          {!isLoadingQuote(row.original.quote.USD) ? (
-            <ScreenerTakerVolumeCell coinId={row.original.id} />
-          ) : (
-            <Skeleton className="h-4 w-28 rounded-full" />
-          )}
-        </div>
-      ),
-      enableSorting: false,
     },
     {
       id: "chart",

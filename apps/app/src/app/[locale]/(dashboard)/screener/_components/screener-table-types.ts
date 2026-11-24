@@ -1,5 +1,5 @@
 export interface ScreenerTableStatus {
-  kind: "interpreting" | "loadingDerivatives";
+  kind: "interpreting";
   text: string;
 }
 
