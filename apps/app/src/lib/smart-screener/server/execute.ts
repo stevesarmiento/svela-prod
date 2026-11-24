@@ -8,6 +8,11 @@ import type { TakerScopedSnapshotLike } from "../taker-metrics";
 
 const MAX_CANDIDATES = 5000;
 const PAGE_SIZE = 500;
+/**
+ * Hard stop on page fetches. Pages overlap by their last rank (see the scan
+ * loop), so a full scan can take a few more than MAX_CANDIDATES / PAGE_SIZE.
+ */
+const MAX_PAGES = 2 * Math.ceil(MAX_CANDIDATES / PAGE_SIZE);
 /** Matches the Convex batch query's own cap. */
 const TAKER_BATCH_CAP = 500;
 const CONVEX_QUERY_TIMEOUT_MS = 8_000;
@@ -159,6 +164,17 @@ function dslNeedsTaker(dsl: ScreeningDsl): boolean {
   );
 }
 
+/**
+ * The scan walks the universe rank-ascending, so the first `limit` matches are
+ * the final answer only when that is also the requested output order. Any
+ * other sort has to see EVERY match before the top `limit` can be chosen —
+ * stopping early would return the largest coins re-sorted, not the true top N.
+ */
+function scanOrderIsOutputOrder(dsl: ScreeningDsl): boolean {
+  if (!dsl.sort) return true;
+  return dsl.sort.metricId === "market_cap_rank" && dsl.sort.order === "asc";
+}
+
 export interface ExecuteResult {
   rows: Array<{
     coingeckoId: string;
@@ -196,7 +212,9 @@ export interface ExecuteResult {
  * Phases:
  * 1. Rank-ordered scan of `coingeckoMarkets` (pages of 500, top 5000), scoring
  *    all `markets`-source filters — technicals included, since they're
- *    precomputed row columns now (no per-coin series fan-out).
+ *    precomputed row columns now (no per-coin series fan-out). Stops at
+ *    `limit` matches only when the output is rank-ordered; a sorted screen
+ *    scans the whole universe first.
  * 2. Taker phase (only when the DSL uses taker metrics): ONE id-keyed batch
  *    lookup for the market-matched rows (cap 500), exchange-scoped via
  *    `dsl.takerContext`, with warmup for missing/stale snapshots.
@@ -210,15 +228,19 @@ export async function executeScreeningDsl(args: {
 
   const missingByMetricId: Record<string, number> = {};
   const needsTaker = dslNeedsTaker(dsl);
-  const marketPhaseCap = needsTaker ? TAKER_BATCH_CAP : dsl.limit;
+  const marketPhaseCap = needsTaker
+    ? TAKER_BATCH_CAP
+    : scanOrderIsOutputOrder(dsl)
+      ? dsl.limit
+      : Number.POSITIVE_INFINITY;
 
   const marketMatched: Array<CoingeckoMarketRowLike> = [];
+  const seenIds = new Set<string>();
   let scanned = 0;
   let minRank = 1;
   let maxRankScanned: number | null = null;
-  const maxPages = Math.ceil(MAX_CANDIDATES / PAGE_SIZE);
 
-  for (let page = 0; page < maxPages; page += 1) {
+  for (let page = 0; page < MAX_PAGES; page += 1) {
     const pageRows: Array<CoingeckoMarketRowLike> = await withTimeout(
       convex.query(api.coingeckoMarkets.getMarketDataPageByRank, {
         serverToken,
@@ -235,13 +257,14 @@ export async function executeScreeningDsl(args: {
       maxRankScanned = maxRankScanned
         ? Math.max(maxRankScanned, lastRank)
         : lastRank;
-      minRank = lastRank + 1;
-    } else {
-      minRank += PAGE_SIZE;
     }
 
+    let freshRows = 0;
     for (const row of pageRows) {
+      if (seenIds.has(row.coingeckoId)) continue;
       if (scanned >= MAX_CANDIDATES) break;
+      seenIds.add(row.coingeckoId);
+      freshRows += 1;
       scanned += 1;
 
       if (restrictIds && !restrictIds.has(row.coingeckoId)) continue;
@@ -260,6 +283,18 @@ export async function executeScreeningDsl(args: {
 
     if (scanned >= MAX_CANDIDATES) break;
     if (marketMatched.length >= marketPhaseCap) break;
+    if (pageRows.length < PAGE_SIZE) break;
+
+    // Ranks are NOT unique (a coin that drops out of the refreshed set keeps
+    // the rank it last held), so a page can end in the middle of a tie.
+    // Resume AT the last rank and let `seenIds` drop the re-read rows;
+    // `lastRank + 1` would silently skip the rest of the tie. Step past it
+    // only when the page brought nothing new.
+    if (typeof lastRank === "number") {
+      minRank = freshRows === 0 ? lastRank + 1 : lastRank;
+    } else {
+      minRank += PAGE_SIZE;
+    }
   }
 
   // ---- Taker phase ----
