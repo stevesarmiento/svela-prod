@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "populate-coins": "tsx src/scripts/populate-coingecko-coins.ts",
     "eval:smart-screener": "bun src/scripts/eval-smart-screener.ts",
+    "sweep:screener": "bun src/scripts/sweep-screener.ts",
     "doctor": "npx react-doctor@latest"
   },
   "resolutions": {
