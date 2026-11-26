@@ -28,6 +28,8 @@ export interface InterpretDebugAttempt {
   parsedJson: unknown;
   schemaOk: boolean;
   schemaIssues: Array<{ path: Array<string | number>; message: string }>;
+  /** Billed LLM tokens for this attempt (system prompt + user text / JSON out). */
+  usage: { inputTokens: number; outputTokens: number };
 }
 
 export type InterpretOutcome =
@@ -126,6 +128,10 @@ async function runOnce(args: {
           path: i.path,
           message: i.message,
         })),
+    usage: {
+      inputTokens: res.usage.inputTokens ?? 0,
+      outputTokens: res.usage.outputTokens ?? 0,
+    },
   };
 }
 

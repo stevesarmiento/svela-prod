@@ -1,6 +1,5 @@
 "use client";
 
-import { ScreenerAutoRefreshIndicator } from "@/app/[locale]/(dashboard)/screener/_components/screener-auto-refresh-indicator";
 import { createScreenerColumns } from "@/app/[locale]/(dashboard)/screener/_components/screener-columns";
 import {
   AddFilterChipTrigger,
@@ -24,18 +23,19 @@ const EMPTY_SELECTION = new Set<string>();
 const noop = () => {};
 
 /**
- * Mirrors `ScreenerPageView`: filters bar + refresh indicator + the real
+ * Mirrors `ScreenerPageView`: filters bar + the real
  * TanStack table (`createScreenerColumns` → `ScreenerTableBody`) over static
- * rows. Trail cells render the provided series instead of fetching.
+ * rows. Trail cells render the provided series instead of fetching. The
+ * auto-refresh indicator is left out: it sits at the far right of the filters
+ * bar, past the stage's crop, and a sliced "Updated" reads as a mistake.
+ * The preview's window sets the insets; this view is only the content column.
  */
 export function PreviewScreenerView({
   coins,
   trailById,
-  generatedAtMs,
 }: {
   coins: ReadonlyArray<ShowcaseCoin>;
   trailById: Record<string, SeriesPoint[]>;
-  generatedAtMs: number;
 }) {
   const [sorting, setSorting] = useState<SortingState>([
     { id: "dailyPerformance", desc: true },
@@ -66,7 +66,7 @@ export function PreviewScreenerView({
   });
 
   return (
-    <div className="w-full space-y-2 px-3 sm:px-4 lg:px-8">
+    <div className="w-full space-y-2">
       <div className="flex items-center justify-between gap-4 py-1">
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
@@ -88,11 +88,6 @@ export function PreviewScreenerView({
               </div>
             </div>
           </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <ScreenerAutoRefreshIndicator
-            status={{ lastUpdatedAtMs: generatedAtMs, isRefreshing: false }}
-          />
         </div>
       </div>
 

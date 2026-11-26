@@ -23,6 +23,7 @@
       "**/.react-email/**",
       "**/src/lib/number-flow/**",
       "**/src/components/number-flow.tsx",
+      "**/src/components/stageshow/kit/**",
       "apps/ios/**"
     ],
     "enabled": true,

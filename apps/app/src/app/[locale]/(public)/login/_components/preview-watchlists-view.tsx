@@ -5,7 +5,6 @@ import {
   WatchlistCardView,
 } from "@/app/[locale]/(dashboard)/watchlist/_components/watchlist-card";
 import { WatchlistHeaderActionButton } from "@/app/[locale]/(dashboard)/watchlist/_components/watchlist-page-view";
-import { WATCHLISTS_GRID_CLASSNAME } from "@/app/[locale]/(dashboard)/watchlist/_components/watchlists-grid";
 import {
   AddTokenIcon,
   CreateWatchlistIcon,
@@ -18,16 +17,19 @@ import {
   BreadcrumbList,
   BreadcrumbPage,
 } from "@v1/ui/breadcrumb";
-import { cn } from "@v1/ui/cn";
 import type { UTCTimestamp } from "lightweight-charts";
 import { useMemo } from "react";
 import type { ShowcaseWatchlist } from "../_lib/showcase-types";
 
 const noop = () => {};
 
+/** Four columns, three rows, as the app lays them out at 1440px. */
+const CARD_COUNT = 12;
+
 /**
  * Mirrors `WatchlistPageView` (header row) + `WatchlistsGrid` (grid) with the
  * real `WatchlistCardView`, fed precomputed series instead of live queries.
+ * The preview's window sets the insets; this view is only the content column.
  */
 export function PreviewWatchlistsView({
   watchlists,
@@ -39,7 +41,7 @@ export function PreviewWatchlistsView({
 }) {
   const cards = useMemo(
     () =>
-      watchlists.map((watchlist) => ({
+      watchlists.slice(0, CARD_COUNT).map((watchlist) => ({
         ...watchlist,
         aggregateData: watchlist.aggregatePoints.map(
           (point): AggregateDataPoint => ({
@@ -54,58 +56,55 @@ export function PreviewWatchlistsView({
   );
 
   return (
-    <div className="w-full px-4">
-      <div className="space-y-6 px-4 w-full">
-        <div className="flex items-center justify-between py-1">
-          <div className="flex items-center gap-4">
-            <div className="rounded-md">
-              <Breadcrumb>
-                <BreadcrumbList>
-                  <BreadcrumbItem>
-                    <BreadcrumbPage className="inline-flex items-center gap-2">
-                      <WatchlistsIcon className="size-5 text-muted-foreground" />
-                      <span>Watchlists</span>
-                    </BreadcrumbPage>
-                  </BreadcrumbItem>
-                </BreadcrumbList>
-              </Breadcrumb>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <div className="hidden items-center gap-2 sm:flex">
-              <WatchlistHeaderActionButton
-                ariaLabel="Create Watchlist"
-                icon={CreateWatchlistIcon}
-                tooltip={{ label: "Create Watchlist", keys: ["Shift", "N"] }}
-                onClick={noop}
-              />
-              <WatchlistHeaderActionButton
-                ariaLabel="Add Token"
-                icon={AddTokenIcon}
-                tooltip={{ label: "Add Token", keys: ["Shift", "A"] }}
-                onClick={noop}
-              />
-            </div>
+    <div className="w-full space-y-6">
+      <div className="flex items-center justify-between py-1">
+        <div className="flex items-center gap-4">
+          <div className="rounded-md">
+            <Breadcrumb>
+              <BreadcrumbList>
+                <BreadcrumbItem>
+                  <BreadcrumbPage className="inline-flex items-center gap-2 text-sm">
+                    <WatchlistsIcon className="size-5 text-muted-foreground" />
+                    <span>Watchlists</span>
+                  </BreadcrumbPage>
+                </BreadcrumbItem>
+              </BreadcrumbList>
+            </Breadcrumb>
           </div>
         </div>
 
-        <div className={cn(WATCHLISTS_GRID_CLASSNAME, "relative")}>
-          {cards.map((card, index) => (
-            <div key={card.group._id}>
-              <WatchlistCardView
-                name={card.group.name}
-                icon={card.group.icon}
-                color={card.group.color}
-                coins={card.cardCoins}
-                aggregateData={card.aggregateData}
-                isChartReady={chartsReady && card.aggregateData.length > 0}
-                isChartPending={!chartsReady}
-                selected={index === 0}
-              />
-            </div>
-          ))}
+        <div className="flex items-center gap-2">
+          <WatchlistHeaderActionButton
+            ariaLabel="Create Watchlist"
+            icon={CreateWatchlistIcon}
+            tooltip={{ label: "Create Watchlist", keys: ["Shift", "N"] }}
+            onClick={noop}
+          />
+          <WatchlistHeaderActionButton
+            ariaLabel="Add Token"
+            icon={AddTokenIcon}
+            tooltip={{ label: "Add Token", keys: ["Shift", "A"] }}
+            onClick={noop}
+          />
         </div>
+      </div>
+
+      {/* The live grid is viewport-responsive; the preview's column is laid out
+          at 1440px, where the app shows four columns. */}
+      <div className="relative grid grid-cols-4 gap-6">
+        {cards.map((card) => (
+          <div key={card.group._id}>
+            <WatchlistCardView
+              name={card.group.name}
+              icon={card.group.icon}
+              color={card.group.color}
+              coins={card.cardCoins}
+              aggregateData={card.aggregateData}
+              isChartReady={chartsReady && card.aggregateData.length > 0}
+              isChartPending={!chartsReady}
+            />
+          </div>
+        ))}
       </div>
     </div>
   );

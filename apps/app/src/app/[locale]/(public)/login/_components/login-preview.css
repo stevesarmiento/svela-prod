@@ -1,0 +1,193 @@
+/*
+ * The login page's product preview, built on the stageshow kit.
+ *
+ * Layout (design 960 × 760, one 40px gutter): a browser window at the app's
+ * address sits inset a gutter from the top, left and bottom of the stage and
+ * runs 160px past its right edge, so the painting frames it on three sides
+ * and only the window's empty right margin is cut. Scoped under `.lp`.
+ */
+
+/* The page is the ground: the stage itself is transparent and masks the bleed. */
+.lp .ss-stage {
+  overflow: hidden;
+  background: transparent;
+}
+
+/*
+ * The kit resets host element rules inside a stage (`all: revert` on p, a,
+ * button, table …) so a blog's prose styles stay out. This preview is made
+ * of the app's own Tailwind components, so hand those elements back to the
+ * app's layered styles. One class of specificity beats the kit's guard.
+ */
+.lp
+  :is(
+    p,
+    h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    h6,
+    ul,
+    ol,
+    li,
+    dl,
+    dt,
+    dd,
+    a,
+    figure,
+    figcaption,
+    blockquote,
+    pre,
+    code,
+    hr,
+    table,
+    th,
+    td,
+    button,
+    input,
+    label
+  ) {
+  all: revert-layer;
+}
+
+/* The kit draws the window (chrome, radius, shadow); the body is the app's
+   own surface. Everything inside is a picture: nothing is clickable. */
+.lp .lp-win {
+  position: absolute;
+  top: 32px;
+  left: 32px;
+  width: 1520px;
+  height: 984px;
+  /* Dark on a painted ground: the kit's ring for the edge, plus a long soft
+     fall so it sits on the painting rather than floating over it */
+  box-shadow:
+    var(--ss-shadow-window),
+    0 40px 80px -20px rgb(0 0 0 / 0.6),
+    0 18px 36px -18px rgb(0 0 0 / 0.5);
+  pointer-events: none;
+  user-select: none;
+}
+
+.lp .lp-screen {
+  overflow: hidden;
+  background: #09090b;
+}
+
+/* The picture is one labelled figure: the components' own screen-reader
+   text (sr-only card titles) is noise inside it, and its 1px boxes sit at a
+   card's border edge, where they read to film as content above the padding. */
+.lp .lp-screen .sr-only {
+  display: none;
+}
+
+.lp .lp-head {
+  display: flex;
+  align-items: center;
+  width: 1376px;
+  /* A 20px mark and an 8px gap, the same slot the page header gives its
+     icon, so the title and the breadcrumb share one reading edge */
+  gap: 8px;
+  height: 40px;
+  margin: 40px 0 0 72px;
+}
+
+.lp .lp-logo {
+  display: inline-flex;
+  opacity: 0.5;
+}
+
+.lp .lp-title {
+  font-size: 20px;
+  line-height: 28px;
+  color: #fff;
+}
+
+/* The account avatar at the row's end, as the app's top nav places it */
+.lp .lp-avatar {
+  display: inline-flex;
+  margin-left: auto;
+  font-size: 14px;
+}
+
+/* The views share one cell and crossfade: the chrome holds, only the body
+   changes, the arriving page rising 8px as the leaving one sinks. */
+.lp .lp-body {
+  position: relative;
+  display: grid;
+  /* Fills the window to its foot and dissolves over the last 56px, so a page
+     that scrolls under the dock ends in a fade, not a row sliced by the
+     window's edge. The dock sits outside this mask. */
+  height: 842px;
+  margin: 24px 0 0 72px;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 56px), transparent);
+}
+
+.lp .lp-zoom {
+  display: grid;
+}
+
+.lp .lp-view {
+  grid-area: 1 / 1;
+  /* A layer of its own for good, so the page's text never hops a fraction
+     of a pixel as the 8px rise lands */
+  will-change: transform;
+  opacity: 0;
+  transform: translateY(8px);
+  visibility: hidden;
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s cubic-bezier(0.25, 0.8, 0.25, 1),
+    visibility 0s linear 0.2s;
+}
+
+.lp .lp-view[data-on] {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s cubic-bezier(0.25, 0.8, 0.25, 1),
+    visibility 0s;
+}
+
+/* The pages are laid out at the app's own 1440px. The visible column (1166px,
+   a gutter inside the stage's right edge) shows the first 1166 of those; the
+   overview is laid out at 1166px so its feed stays whole. */
+.lp .lp-view--watchlists,
+.lp .lp-view--screener {
+  width: 1440px;
+}
+
+/* The screener's six columns sit on the first six of seven tracks, so the
+   price trail ends inside the visible 1166px instead of being sliced at it. */
+.lp .lp-view--screener {
+  --screener-grid-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr)
+    minmax(0, 1fr) minmax(0, 2fr) minmax(0, 2fr) minmax(0, 2fr);
+}
+
+.lp .lp-view--overview {
+  width: 1166px;
+}
+
+/* The dock sits where the product puts it: centered under the content at
+   the window's foot. */
+.lp .lp-dock {
+  position: absolute;
+  left: 72px;
+  bottom: 28px;
+  display: flex;
+  justify-content: center;
+  width: 1376px;
+}
+
+.lp .lp-dock__target {
+  display: inline-flex;
+}
+
+/* The search pill stands as tall as the dock beside it */
+.lp .lp-search > div {
+  display: flex;
+  align-items: center;
+  height: 56px;
+}

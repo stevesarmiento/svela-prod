@@ -16,7 +16,10 @@
  */
 
 import {
-  type ExpectedFilter,
+  type ScreenResponse,
+  scoreCase,
+} from "../lib/smart-screener/eval-scoring";
+import {
   SMART_SCREENER_EVAL_CASES,
   type SmartScreenerEvalCase,
 } from "../lib/smart-screener/screening-evals";
@@ -24,157 +27,20 @@ import {
 const BASE_URL = process.env.EVAL_BASE_URL ?? "http://localhost:3000";
 const DEV_TOKEN = process.env.SMART_SCREENER_DEV_TOKEN;
 
-interface ParsedDsl {
-  filters: Array<{ metricId: string; op: string; value: number }>;
-  sort: { metricId: string; order: string } | null;
-  limit: number;
-  universe: string;
-  takerContext: { range: string; exchange: string | null } | null;
+interface DebugScreenResponse {
+  result: ScreenResponse;
+  attempts: Array<{ usage?: { inputTokens: number; outputTokens: number } }>;
 }
 
-interface ScreenResponse {
-  ok: boolean;
-  confidence: number;
-  dsl: ParsedDsl;
-  error?: { code: string; message: string };
+interface CaseRun {
+  failures: Array<string>;
+  latencyMs: number;
+  /** LLM tokens billed for this prompt, summed over attempts (retry = 2). */
+  inputTokens: number;
+  outputTokens: number;
 }
 
-function filterMatches(
-  expected: ExpectedFilter,
-  actual: ParsedDsl["filters"][number],
-): boolean {
-  if (expected.metricId !== actual.metricId) return false;
-  const acceptedOps = expected.opAnyOf ?? [expected.op];
-  if (!acceptedOps.includes(actual.op as (typeof acceptedOps)[number]))
-    return false;
-  const tolerance = expected.tolerancePct ?? 1; // default 1% wiggle
-  if (expected.value === 0) return actual.value === 0;
-  const deviationPct =
-    Math.abs((actual.value - expected.value) / expected.value) * 100;
-  return deviationPct <= tolerance;
-}
-
-function scoreCase(
-  c: SmartScreenerEvalCase,
-  res: ScreenResponse,
-): Array<string> {
-  // Alternative encodings: pass when ANY variant scores clean.
-  if (c.expectAnyOf && c.expectAnyOf.length > 0) {
-    const variantFailures = c.expectAnyOf.map((exp) =>
-      scoreExpectation(exp, res),
-    );
-    if (variantFailures.some((f) => f.length === 0)) return [];
-    return variantFailures.map((f, i) => `variant ${i + 1}: ${f.join("; ")}`);
-  }
-  return scoreExpectation(c.expect, res);
-}
-
-function scoreExpectation(
-  exp: SmartScreenerEvalCase["expect"],
-  res: ScreenResponse,
-): Array<string> {
-  const failures: Array<string> = [];
-
-  if (exp.maxConfidence !== undefined) {
-    // Ambiguous prompts must NOT confidently apply: either a low-confidence
-    // bail (ok:false + low_confidence) or a low confidence score.
-    const bailed = !res.ok && res.error?.code === "low_confidence";
-    if (!bailed && res.confidence > exp.maxConfidence) {
-      failures.push(
-        `expected confidence <= ${exp.maxConfidence} or a low-confidence bail, got ok=${res.ok} confidence=${res.confidence}`,
-      );
-    }
-    return failures; // ambiguous cases assert nothing else
-  }
-
-  if (!res.ok) {
-    failures.push(
-      `expected ok, got error=${res.error?.code}: ${res.error?.message}`,
-    );
-    return failures;
-  }
-
-  if (exp.minConfidence !== undefined && res.confidence < exp.minConfidence) {
-    failures.push(`confidence ${res.confidence} < min ${exp.minConfidence}`);
-  }
-
-  for (const expected of exp.filters ?? []) {
-    const found = res.dsl.filters.some((actual) =>
-      filterMatches(expected, actual),
-    );
-    if (!found) {
-      failures.push(
-        `missing filter ${expected.metricId} ${expected.op} ${expected.value} (got: ${JSON.stringify(res.dsl.filters)})`,
-      );
-    }
-  }
-
-  if (
-    exp.filtersExact &&
-    (exp.filters?.length ?? 0) !== res.dsl.filters.length
-  ) {
-    failures.push(
-      `expected exactly ${exp.filters?.length ?? 0} filters, got ${res.dsl.filters.length}`,
-    );
-  }
-
-  if (exp.sort !== undefined) {
-    const actual = res.dsl.sort;
-    if (exp.sort === null) {
-      if (actual !== null)
-        failures.push(`expected sort null, got ${JSON.stringify(actual)}`);
-    } else if (
-      !actual ||
-      actual.metricId !== exp.sort.metricId ||
-      actual.order !== exp.sort.order
-    ) {
-      failures.push(
-        `expected sort ${JSON.stringify(exp.sort)}, got ${JSON.stringify(actual)}`,
-      );
-    }
-  }
-
-  if (exp.limit !== undefined && res.dsl.limit !== exp.limit) {
-    failures.push(`expected limit ${exp.limit}, got ${res.dsl.limit}`);
-  }
-
-  if (exp.universe !== undefined && res.dsl.universe !== exp.universe) {
-    failures.push(`expected universe ${exp.universe}, got ${res.dsl.universe}`);
-  }
-
-  if (exp.takerContext !== undefined) {
-    const actual = res.dsl.takerContext;
-    if (!actual) {
-      failures.push(
-        `expected takerContext ${JSON.stringify(exp.takerContext)}, got null`,
-      );
-    } else {
-      if (
-        exp.takerContext.range !== undefined &&
-        actual.range !== exp.takerContext.range
-      ) {
-        failures.push(
-          `expected taker range ${exp.takerContext.range}, got ${actual.range}`,
-        );
-      }
-      if (
-        exp.takerContext.exchange !== undefined &&
-        (actual.exchange ?? "").toLowerCase() !==
-          (exp.takerContext.exchange ?? "").toLowerCase()
-      ) {
-        failures.push(
-          `expected taker exchange ${exp.takerContext.exchange}, got ${actual.exchange}`,
-        );
-      }
-    }
-  }
-
-  return failures;
-}
-
-async function runCase(
-  c: SmartScreenerEvalCase,
-): Promise<{ failures: Array<string>; latencyMs: number }> {
+async function runCase(c: SmartScreenerEvalCase): Promise<CaseRun> {
   const startedAt = Date.now();
   const res = await fetch(`${BASE_URL}/api/internal/smart-screener/screen`, {
     method: "POST",
@@ -186,6 +52,7 @@ async function runCase(
       text: c.prompt,
       interpretOnly: true,
       noCache: true,
+      debug: true,
     }),
   });
   const latencyMs = Date.now() - startedAt;
@@ -195,11 +62,24 @@ async function runCase(
     return {
       failures: [`HTTP ${res.status}: ${body.slice(0, 200)}`],
       latencyMs,
+      inputTokens: 0,
+      outputTokens: 0,
     };
   }
 
-  const json = (await res.json()) as ScreenResponse;
-  return { failures: scoreCase(c, json), latencyMs };
+  const json = (await res.json()) as DebugScreenResponse;
+  return {
+    failures: scoreCase(c, json.result),
+    latencyMs,
+    inputTokens: json.attempts.reduce(
+      (sum, a) => sum + (a.usage?.inputTokens ?? 0),
+      0,
+    ),
+    outputTokens: json.attempts.reduce(
+      (sum, a) => sum + (a.usage?.outputTokens ?? 0),
+      0,
+    ),
+  };
 }
 
 function parseArgs(): { tag: string | null; id: string | null } {
@@ -235,6 +115,8 @@ async function main(): Promise<void> {
 
   const byTag: Record<string, { pass: number; total: number }> = {};
   let passed = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
   const failedCases: Array<{
     id: string;
     prompt: string;
@@ -242,7 +124,10 @@ async function main(): Promise<void> {
   }> = [];
 
   for (const c of cases) {
-    const { failures, latencyMs } = await runCase(c);
+    const run = await runCase(c);
+    const { failures, latencyMs } = run;
+    inputTokens += run.inputTokens;
+    outputTokens += run.outputTokens;
     const ok = failures.length === 0;
     if (ok) passed += 1;
     else failedCases.push({ id: c.id, prompt: c.prompt, failures });
@@ -261,6 +146,9 @@ async function main(): Promise<void> {
 
   console.log(
     `\n— Pass rate: ${passed}/${cases.length} (${Math.round((passed / cases.length) * 100)}%)`,
+  );
+  console.log(
+    `— LLM tokens: ${inputTokens} in + ${outputTokens} out over ${cases.length} prompt(s) (avg ${Math.round(inputTokens / cases.length)} in / ${Math.round(outputTokens / cases.length)} out)`,
   );
   console.log("— By tag:");
   for (const [t, s] of Object.entries(byTag).sort()) {
