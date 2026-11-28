@@ -4,8 +4,11 @@ import { describe, expect, test } from "bun:test";
 import {
   type PythSymbolEntry,
   buildPythFeedDirectory,
+  impliedStartPriceUsd,
   isPlausibleLivePrice,
   liveAdjustedChange,
+  liveChangeFromStart,
+  liveMeanReturnDrift,
 } from "./pyth-feed-selection";
 
 const entry = (
@@ -96,5 +99,67 @@ describe("liveAdjustedChange", () => {
     expect(liveAdjustedChange({ ...base, snapshotPriceUsd: 0 })).toBeNull();
     expect(liveAdjustedChange({ ...base, snapshotChangePct: null })).toBeNull();
     expect(liveAdjustedChange({ ...base, snapshotChangePct: -100 })).toBeNull();
+  });
+});
+
+describe("liveChangeFromStart", () => {
+  test("a chart return keeps its own start when the quote has moved on", () => {
+    // Chart $100 → $110 (+10%), quote and live both $120: the return is +20%.
+    const live = liveChangeFromStart({ startPriceUsd: 100, livePriceUsd: 120 });
+    expect(live?.changePct).toBeCloseTo(20, 9);
+    expect(live?.moveUsd).toBeCloseTo(20, 9);
+    // Pairing the chart's +10% with the $120 quote would have said +10%.
+    const mismatched = liveAdjustedChange({
+      snapshotPriceUsd: 120,
+      snapshotChangePct: 10,
+      livePriceUsd: 120,
+    });
+    expect(mismatched?.changePct).toBeCloseTo(10, 9);
+  });
+
+  test("returns null without a usable start or live price", () => {
+    expect(liveChangeFromStart({ startPriceUsd: null, livePriceUsd: 5 })).toBeNull();
+    expect(liveChangeFromStart({ startPriceUsd: 0, livePriceUsd: 5 })).toBeNull();
+    expect(liveChangeFromStart({ startPriceUsd: 5, livePriceUsd: undefined })).toBeNull();
+  });
+});
+
+describe("impliedStartPriceUsd", () => {
+  test("recovers the start from an end price and its own change", () => {
+    expect(impliedStartPriceUsd({ endPriceUsd: 110, changePct: 10 })).toBeCloseTo(100, 9);
+    expect(impliedStartPriceUsd({ endPriceUsd: 80, changePct: -20 })).toBeCloseTo(100, 9);
+  });
+
+  test("returns null when the pair is unusable", () => {
+    expect(impliedStartPriceUsd({ endPriceUsd: null, changePct: 10 })).toBeNull();
+    expect(impliedStartPriceUsd({ endPriceUsd: 110, changePct: null })).toBeNull();
+    expect(impliedStartPriceUsd({ endPriceUsd: 110, changePct: -100 })).toBeNull();
+  });
+});
+
+describe("liveMeanReturnDrift", () => {
+  test("moves the mean by each ticking member's drift from its own start", () => {
+    // A: $100 → $110 on the chart, live $120 → +10 points.
+    // B: $50 → $45 on the chart, not ticking → no drift.
+    const drift = liveMeanReturnDrift([
+      { changePct: 10, startPriceUsd: 100, livePriceUsd: 120 },
+      { changePct: -10, startPriceUsd: 50, livePriceUsd: undefined },
+    ]);
+    expect(drift).toBeCloseTo(5, 9);
+  });
+
+  test("members outside the mean do not dilute it", () => {
+    const drift = liveMeanReturnDrift([
+      { changePct: 10, startPriceUsd: 100, livePriceUsd: 120 },
+      { changePct: undefined, startPriceUsd: undefined, livePriceUsd: 3 },
+    ]);
+    expect(drift).toBeCloseTo(10, 9);
+  });
+
+  test("is zero when nothing is ticking or nothing is in the mean", () => {
+    expect(liveMeanReturnDrift([])).toBe(0);
+    expect(
+      liveMeanReturnDrift([{ changePct: 4, startPriceUsd: 10, livePriceUsd: null }]),
+    ).toBe(0);
   });
 });

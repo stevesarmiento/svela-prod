@@ -26,7 +26,10 @@ import { LivePrice, useLiveChange } from "@/components/live-price";
 import { useLivePrices } from "@/hooks/use-live-prices";
 import { formatUsdPrice } from "@/lib/format-usd";
 import { useFreshLivePricesUsd } from "@/lib/realtime-prices/live-spot-store";
-import { liveAdjustedChange } from "@/lib/realtime-prices/pyth-feed-selection";
+import {
+  impliedStartPriceUsd,
+  liveMeanReturnDrift,
+} from "@/lib/realtime-prices/pyth-feed-selection";
 import { cleanTokenName, getTokenLogoURL } from "@/lib/logo-overrides";
 import { Badge } from "@v1/ui/badge";
 import { Checkbox } from "@v1/ui/checkbox";
@@ -65,6 +68,8 @@ interface CoinRow {
   priceUsd: number | null;
   /** % change matched to the active time scale (quote-based). */
   changePct: number | null;
+  /** The price `changePct` is measured from; a live return starts here too. */
+  changeStartPriceUsd: number | null;
 }
 
 /** Same derivation as the screener table: infer the USD move from spot price + % change. */
@@ -223,6 +228,7 @@ function useWatchlistData(
     isPlaceholderData: histPlaceholder,
     isChangeUnavailable,
     changePctByCoinId,
+    startPriceUsdByCoinId,
   } = useCoinGeckoWatchlistAggregateChartIsolated({
     coins,
     timeScale: activeTimeScale,
@@ -294,17 +300,29 @@ function useWatchlistData(
       )
       .map((coin) => {
         const priceUsd = priceUsdByCoinId.get(coin.id) ?? null;
+        // Chart-derived return over the exact interval (works for 1Y too);
+        // quote-based estimate only while the chart series is still loading.
+        // Each keeps its own starting price: the chart's first point, or the
+        // one the quote and its change imply.
+        const chartChangePct = changePctByCoinId[coin.id];
+        const quoteChangePct =
+          chartChangePct === undefined
+            ? pickQuoteIntervalChange(coin, activeTimeScale)
+            : null;
         return {
           id: coin.id,
           name: cleanTokenName(coin.name),
           symbol: coin.symbol,
           imageUrl: getTokenLogoURL(coin.symbol, coin.image) ?? null,
           priceUsd,
-          // Chart-derived return over the exact interval (works for 1Y too);
-          // quote-based estimate only while the chart series is still loading.
-          changePct:
-            changePctByCoinId[coin.id] ??
-            pickQuoteIntervalChange(coin, activeTimeScale),
+          changePct: chartChangePct ?? quoteChangePct,
+          changeStartPriceUsd:
+            chartChangePct === undefined
+              ? impliedStartPriceUsd({
+                  endPriceUsd: priceUsd,
+                  changePct: quoteChangePct,
+                })
+              : (startPriceUsdByCoinId[coin.id] ?? null),
         };
       });
 
@@ -374,6 +392,7 @@ function useWatchlistData(
     histPlaceholder,
     quoteEstimate,
     changePctByCoinId,
+    startPriceUsdByCoinId,
   ]);
 
   return watchlistData;
@@ -462,7 +481,7 @@ function TrendSparkline({
 /**
  * The watchlist's aggregate % with live prices folded in. The aggregate is an
  * equal-weight mean of per-coin returns, so each coin's live drift from its
- * snapshot return moves the mean by drift / N.
+ * own return moves the mean by drift / N.
  */
 function useLiveAggregateChange(
   aggregateChange: number,
@@ -472,19 +491,16 @@ function useLiveAggregateChange(
   const livePrices = useFreshLivePricesUsd(coinIds);
   return useMemo(() => {
     if (livePrices.size === 0) return aggregateChange;
-    let contributors = 0;
-    let drift = 0;
-    for (const coin of coins) {
-      if (coin.changePct === null) continue;
-      contributors += 1;
-      const live = liveAdjustedChange({
-        snapshotPriceUsd: coin.priceUsd,
-        snapshotChangePct: coin.changePct,
-        livePriceUsd: livePrices.get(coin.id),
-      });
-      if (live) drift += live.changePct - coin.changePct;
-    }
-    return contributors === 0 ? aggregateChange : aggregateChange + drift / contributors;
+    return (
+      aggregateChange +
+      liveMeanReturnDrift(
+        coins.map((coin) => ({
+          changePct: coin.changePct,
+          startPriceUsd: coin.changeStartPriceUsd,
+          livePriceUsd: livePrices.get(coin.id),
+        })),
+      )
+    );
   }, [aggregateChange, coins, livePrices]);
 }
 
@@ -510,6 +526,7 @@ const CoinRowItem = memo(function CoinRowItem({
     coinId: coin.id,
     snapshotPriceUsd: coin.priceUsd,
     snapshotChangePct: coin.changePct,
+    startPriceUsd: coin.changeStartPriceUsd,
   });
   const isPositive = typeof change === "number" && change > 0;
   const isNegative = typeof change === "number" && change < 0;
