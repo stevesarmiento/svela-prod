@@ -6,6 +6,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@v1/ui/tooltip"
 import { Info } from "lucide-react"
 import { IconInfinity, IconTriangleFill } from "symbols-react"
 import { formatUsdPrice } from "@/lib/format-usd"
+import { useFreshLivePriceUsd } from "@/lib/realtime-prices/live-spot-store"
+import { liveAdjustedChange } from "@/lib/realtime-prices/pyth-feed-selection"
 
 function MetricLabel({ label, helpText }: { label: string; helpText: string }) {
   return (
@@ -53,6 +55,69 @@ function deriveUsdMoveFromPercentChange(args: { priceUsd: number; percentChange:
   if (!Number.isFinite(deltaUsd)) return null
 
   return deltaUsd
+}
+
+/**
+ * Rolling 24h move (USD + %). While the coin is ticking, both are re-measured
+ * against the quote's own 24h reference so they move with the live price.
+ */
+function DailyPerformanceMetric({
+  coinId,
+  change24h: snapshotChange24h,
+  priceUsd: snapshotPriceUsd,
+  quotePriceUsd,
+}: {
+  coinId: string | undefined
+  change24h: number | null
+  priceUsd: number | null
+  quotePriceUsd: number | null | undefined
+}) {
+  const livePriceUsd = useFreshLivePriceUsd(coinId)
+  const live = liveAdjustedChange({
+    snapshotPriceUsd: quotePriceUsd ?? snapshotPriceUsd,
+    snapshotChangePct: snapshotChange24h,
+    livePriceUsd,
+  })
+  const change24h = live ? live.changePct : snapshotChange24h
+  const priceUsd = live ? livePriceUsd : snapshotPriceUsd
+
+  if (change24h == null || !Number.isFinite(change24h) || priceUsd == null || !Number.isFinite(priceUsd) || priceUsd <= 0) {
+    return <span className="text-muted-foreground">—</span>
+  }
+
+  const isPositive = change24h > 0
+  const isNegative = change24h < 0
+  const isNeutral = !isPositive && !isNegative
+  const usdMove = deriveUsdMoveFromPercentChange({ priceUsd, percentChange: change24h })
+  const usdSign = isPositive ? "+" : isNegative ? "-" : ""
+
+  return (
+    <div className="inline-flex items-center justify-center gap-2">
+      <span
+        className={cn(
+          "font-berkeley-mono text-xs tabular-nums",
+          isPositive && "text-emerald-400",
+          isNegative && "text-rose-400",
+          isNeutral && "text-muted-foreground",
+        )}
+      >
+        {usdMove === null ? "—" : `${usdSign}${formatUsdPrice(Math.abs(usdMove))}`}
+      </span>
+      <Badge
+        variant={isPositive ? "success" : isNegative ? "destructive" : "outline"}
+        className={cn(
+          "h-5 px-1.5 font-berkeley-mono text-[11px] tabular-nums gap-1",
+          isNeutral && "border-zinc-200/60 text-muted-foreground dark:border-white/10",
+        )}
+      >
+        <IconTriangleFill
+          aria-hidden="true"
+          className={cn("size-[4px] shrink-0 fill-current", isNegative && "rotate-180")}
+        />
+        {Math.abs(change24h).toFixed(2)}%
+      </Badge>
+    </div>
+  )
 }
 
 interface DailyOhlcvBar {
@@ -181,9 +246,13 @@ interface MarketMetricsProps {
   }
   dailyOhlcv?: ReadonlyArray<DailyOhlcvBar>
   isPending?: boolean
+  /** CoinGecko id; lets the daily performance follow the live price. */
+  coinId?: string
+  /** The quote price the 24h change was measured at (`data.current_price` may be chart-aligned). */
+  quotePriceUsd?: number | null
 }
 
-export const MarketMetrics = memo(function MarketMetrics({ data, dailyOhlcv = EMPTY_OHLCV, isPending }: MarketMetricsProps) {
+export const MarketMetrics = memo(function MarketMetrics({ data, dailyOhlcv = EMPTY_OHLCV, isPending, coinId, quotePriceUsd }: MarketMetricsProps) {
   // React 19: Defer expensive data processing
   const deferredData = useDeferredValue(data)
   // React 19: Memoized debug logging (only in development)
@@ -237,48 +306,14 @@ export const MarketMetrics = memo(function MarketMetrics({ data, dailyOhlcv = EM
         <span className="text-muted-foreground">—</span>
       )
 
-    const dailyPerformance = (() => {
-      const change24h = deferredData.price_change_percentage_24h
-      const priceUsd = deferredData.current_price
-
-      if (change24h == null || !Number.isFinite(change24h) || priceUsd == null || !Number.isFinite(priceUsd) || priceUsd <= 0) {
-        return <span className="text-muted-foreground">—</span>
-      }
-
-      const isPositive = change24h > 0
-      const isNegative = change24h < 0
-      const isNeutral = !isPositive && !isNegative
-      const usdMove = deriveUsdMoveFromPercentChange({ priceUsd, percentChange: change24h })
-      const usdSign = isPositive ? "+" : isNegative ? "-" : ""
-
-      return (
-        <div className="inline-flex items-center justify-center gap-2">
-          <span
-            className={cn(
-              "font-berkeley-mono text-xs tabular-nums",
-              isPositive && "text-emerald-400",
-              isNegative && "text-rose-400",
-              isNeutral && "text-muted-foreground",
-            )}
-          >
-            {usdMove === null ? "—" : `${usdSign}${formatUsdPrice(Math.abs(usdMove))}`}
-          </span>
-          <Badge
-            variant={isPositive ? "success" : isNegative ? "destructive" : "outline"}
-            className={cn(
-              "h-5 px-1.5 font-berkeley-mono text-[11px] tabular-nums gap-1",
-              isNeutral && "border-zinc-200/60 text-muted-foreground dark:border-white/10",
-            )}
-          >
-            <IconTriangleFill
-              aria-hidden="true"
-              className={cn("size-[4px] shrink-0 fill-current", isNegative && "rotate-180")}
-            />
-            {Math.abs(change24h).toFixed(2)}%
-          </Badge>
-        </div>
-      )
-    })()
+    const dailyPerformance = (
+      <DailyPerformanceMetric
+        coinId={coinId}
+        change24h={deferredData.price_change_percentage_24h}
+        priceUsd={deferredData.current_price}
+        quotePriceUsd={quotePriceUsd}
+      />
+    )
 
     const atrPct14d = computeAtrPct14d(dailyOhlcv)
     const atrValue =
@@ -339,7 +374,7 @@ export const MarketMetrics = memo(function MarketMetrics({ data, dailyOhlcv = EM
         value: turnoverValue,
       },
     ]
-  }, [deferredData, dailyOhlcv])
+  }, [deferredData, dailyOhlcv, coinId, quotePriceUsd])
 
   // React 19: Memoized development logging
   if (process.env.NODE_ENV === 'development') {

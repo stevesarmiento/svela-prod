@@ -22,6 +22,7 @@ import { cleanTokenName, getTokenLogoURL } from '@/lib/logo-overrides'
 import { TokenLogo } from "@/components/token-logo"
 import type { RealtimeQuoteStatus } from "@/hooks/use-realtime-quote"
 import { useLiveSpotPrice } from "@/lib/realtime-prices/live-spot-store"
+import { liveAdjustedChange } from "@/lib/realtime-prices/pyth-feed-selection"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@v1/ui/tooltip"
 import { ChartLoadingSkeleton } from "@/components/charts/chart-loading-skeleton"
 
@@ -79,8 +80,8 @@ function getSpotStatusLabel(
       title: "Realtime price via",
       className:
         "text-emerald-600 dark:text-emerald-400 bg-black border-zinc-800/80",
-      href: "https://docs.pyth.network/price-feeds/core/api-instances-and-providers/hermes",
-      hrefLabel: "Pyth Hermes",
+      href: "https://docs.pyth.network/pro",
+      hrefLabel: "Pyth Pro",
     }
   }
 
@@ -89,7 +90,7 @@ function getSpotStatusLabel(
       label: "WARM",
       title: "Warm-started from last-known spot snapshot (Pyth)",
       className: "text-zinc-700 dark:text-zinc-300 bg-zinc-500/10 border-zinc-500/15",
-      href: "https://docs.pyth.network/price-feeds/fetch-price-updates",
+      href: "https://docs.pyth.network/pro/subscribe-to-prices",
       hrefLabel: "How Pyth price updates work",
     }
   }
@@ -371,12 +372,12 @@ function resolveLivePricing(args: {
   fallbackPercentageChange: number | null | undefined
   chartLastPrice: number | null
   liveSpotPriceUsd: number | null
+  /** The spot is a current Pyth tick, not a warm-start value. */
+  isSpotTicking: boolean
   initialPrice: number | null | undefined
   displayPrice: number | null | undefined
 }): { liveChange24h: number; isLiveSpotTrusted: boolean; livePrice: number } {
-  const { liveQuotePrice, liveQuoteChange24h, fallbackPercentageChange, chartLastPrice, liveSpotPriceUsd, initialPrice, displayPrice } = args
-
-  const liveChange24h = liveQuoteChange24h ?? fallbackPercentageChange ?? 0
+  const { liveQuotePrice, liveQuoteChange24h, fallbackPercentageChange, chartLastPrice, liveSpotPriceUsd, isSpotTicking, initialPrice, displayPrice } = args
 
   const referencePrice =
     (typeof liveQuotePrice === "number" && Number.isFinite(liveQuotePrice) && liveQuotePrice > 0
@@ -411,6 +412,19 @@ function resolveLivePricing(args: {
     displayPrice ??
     liveQuotePrice ??
     0
+
+  // While ticking, re-measure the quote's 24h change against the live price
+  // so the badge moves with the price above it.
+  const tickingChange24h =
+    isSpotTicking && isLiveSpotTrusted
+      ? liveAdjustedChange({
+          snapshotPriceUsd: liveQuotePrice,
+          snapshotChangePct: liveQuoteChange24h,
+          livePriceUsd: trustedSpotPriceUsd,
+        })
+      : null
+  const liveChange24h =
+    tickingChange24h?.changePct ?? liveQuoteChange24h ?? fallbackPercentageChange ?? 0
 
   return { liveChange24h, isLiveSpotTrusted, livePrice }
 }
@@ -789,6 +803,7 @@ export const PriceChart = memo(function PriceChart({
     fallbackPercentageChange: calculatePercentageChange,
     chartLastPrice,
     liveSpotPriceUsd,
+    isSpotTicking: liveSpot?.source === "pyth",
     initialPrice: deferredInitialData?.price,
     displayPrice,
   })

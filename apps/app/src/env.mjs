@@ -20,6 +20,9 @@ export const env = createEnv({
     X_CG_PRO_API_KEY: z.string().optional(),
     GEMINI_API_KEY: z.string().optional(),
     X_CAPI_API_KEY: z.string().optional(),
+    // Pyth Pro API key. Mints short-lived browser tokens for the live price
+    // stream; without it live prices fall back to CoinGecko quotes.
+    PYTH_API_KEY: z.string().optional(),
     INTERNAL_CONVEX_SERVER_TOKEN: z.string().min(1),
   },
   client: {
@@ -50,6 +53,7 @@ export const env = createEnv({
     OPENAI_API_KEY: process.env.OPENAI_API_KEY,
     GEMINI_API_KEY: process.env.GEMINI_API_KEY,
     X_CAPI_API_KEY: process.env.X_CAPI_API_KEY,
+    PYTH_API_KEY: process.env.PYTH_API_KEY,
     'CG-API-KEY': process.env['CG-API-KEY'],
     INTERNAL_CONVEX_SERVER_TOKEN: process.env.INTERNAL_CONVEX_SERVER_TOKEN,
   },

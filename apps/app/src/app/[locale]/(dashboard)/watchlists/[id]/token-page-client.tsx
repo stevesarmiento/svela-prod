@@ -143,11 +143,14 @@ export const TokenPageClient = memo(function TokenPageClient({
 
   const canStartRealtimeStream = Boolean(deferredId) && !isLoading && chartData.length >= 2
   const quoteQuery = useCoinGeckoQuote(deferredId)
-  const realtimeSymbol = quoteQuery.data?.symbol ?? deferredTokenData.symbol
+  // Only the quote's real ticker: `tokenData.symbol` is the coin id until the
+  // metadata loads ("BITCOIN", "LINK"), and an id can be another coin's ticker.
+  const realtimeSymbol = quoteQuery.data?.symbol
 
   const spotStatus = useRealtimeQuote({
     coingeckoId: deferredId,
     symbol: realtimeSymbol,
+    referencePriceUsd: quoteQuery.data?.current_price,
     enabled: Boolean(deferredId),
     streamEnabled: canStartRealtimeStream,
   })
@@ -264,7 +267,13 @@ export const TokenPageClient = memo(function TokenPageClient({
 
         <div className="col-span-12 my-12 mt-8">
           {metricsData ? (
-            <MarketMetrics data={metricsData} isPending={showPending} dailyOhlcv={dailyOhlcv} />
+            <MarketMetrics
+              data={metricsData}
+              isPending={showPending}
+              dailyOhlcv={dailyOhlcv}
+              coinId={deferredId}
+              quotePriceUsd={quoteQuery.data?.current_price}
+            />
           ) : quoteQuery.error ? (
             <div className={`h-[120px] bg-zinc-950/50 border border-zinc-800/30 rounded-[20px] flex items-center justify-center ${showPending ? 'opacity-60' : ''}`}>
               <div className="text-center">

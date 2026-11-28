@@ -11,6 +11,8 @@ import { createRatelimit } from "@v1/kv/ratelimit";
  *   (e.g. a cold screener firing ~24 inline-chart requests at once).
  * - `public-burst` limiter: matches the old raw @v1/kv fixed-window budget
  *   (10/10s) for the handful of routes that used it directly.
+ * - `token-mint` limiter: for routes that hand out short-lived upstream
+ *   credentials on a shared quota. A tab needs one per ~15 minutes.
  *
  * Rate limiting fails open (matches the existing watchlist-filters
  * pattern) so a Redis hiccup never takes the dashboard down.
@@ -19,6 +21,7 @@ const limiters = {
   llm: createRatelimit(20, "60s"),
   "market-data": createRatelimit(240, "60s"),
   "public-burst": createRatelimit(10, "10s"),
+  "token-mint": createRatelimit(12, "15m"),
 } as const;
 
 type LimiterKind = keyof typeof limiters;
