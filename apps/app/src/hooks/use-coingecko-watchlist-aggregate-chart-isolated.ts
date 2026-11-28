@@ -66,6 +66,11 @@ interface CoinGeckoWatchlistAggregateIsolatedResult {
    * Empty while loading / showing placeholder data.
    */
   changePctByCoinId: Record<string, number>
+  /**
+   * The price each `changePctByCoinId` return starts from (the series' first
+   * point). A live return is measured from here, not from a quote.
+   */
+  startPriceUsdByCoinId: Record<string, number>
   coinsCount: number
   performance: {
     cacheHits: number
@@ -464,10 +469,12 @@ export function useCoinGeckoWatchlistAggregateChartIsolated({
   // Per-coin % return over the fetched range (first → last real data point).
   // Placeholder data is skipped: it belongs to the PREVIOUS time scale
   // (keepPreviousData) and would be labeled with the new interval.
-  const changePctByCoinId = useMemo((): Record<string, number> => {
+  const { changePctByCoinId, startPriceUsdByCoinId } = useMemo(() => {
     const map: Record<string, number> = {}
+    const startPrices: Record<string, number> = {}
+    const result = { changePctByCoinId: map, startPriceUsdByCoinId: startPrices }
     const dataMap = historicalData?.data
-    if (!dataMap || isChangeUnavailable || isPlaceholderData) return map
+    if (!dataMap || isChangeUnavailable || isPlaceholderData) return result
 
     for (const [coinId, series] of Object.entries(dataMap)) {
       if (!series?.length) continue
@@ -483,9 +490,10 @@ export function useCoinGeckoWatchlistAggregateChartIsolated({
       if (!Number.isFinite(baseline) || baseline <= 0) continue
       if (!Number.isFinite(last.value)) continue
       map[coinId] = ((last.value - baseline) / baseline) * 100
+      startPrices[coinId] = baseline
     }
 
-    return map
+    return result
   }, [historicalData, isChangeUnavailable, isPlaceholderData])
 
   const warmingCount = useMemo(() => {
@@ -515,6 +523,7 @@ export function useCoinGeckoWatchlistAggregateChartIsolated({
     isChangeUnavailable,
     currentAggregateChange,
     changePctByCoinId,
+    startPriceUsdByCoinId,
     coinsCount: coins.length,
     performance
   }

@@ -3,6 +3,9 @@
 import { Card, CardContent } from "@v1/ui/card"
 import { cn } from "@v1/ui/cn"
 import NumberFlow from '@/components/number-flow'
+import { useLivePrices } from '@/hooks/use-live-prices'
+import { useFreshLivePricesUsd } from '@/lib/realtime-prices/live-spot-store'
+import { liveAdjustedChange, liveMeanReturnDrift } from '@/lib/realtime-prices/pyth-feed-selection'
 import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { Button } from "@v1/ui/button"
@@ -244,6 +247,72 @@ export interface WatchlistCardViewProps {
   onSelect?: () => void
   /** Rendered top-right (e.g. the edit/delete menu). */
   actionsSlot?: ReactNode
+  /** Live-price overlay for the snapshot stats; omitted by static consumers. */
+  live?: WatchlistCardLiveStats | null
+}
+
+export interface WatchlistCardLiveStats {
+  /** Added to the chart's aggregate %: how far live prices have carried it past the chart's last point. */
+  aggregateDrift: number
+  positiveCount: number
+  negativeCount: number
+}
+
+/**
+ * Up/down counts and aggregate drift from ticking prices. The counts re-measure
+ * each coin's quoted 24h change against its live price. The aggregate is an
+ * equal-weight mean of chart returns, so it moves by the mean of the per-coin
+ * drifts, each measured from that coin's own chart starting price.
+ */
+function useWatchlistCardLiveStats(
+  coins: WatchlistCardCoin[],
+  chart: {
+    changePctByCoinId: Record<string, number>
+    startPriceUsdByCoinId: Record<string, number>
+  },
+): WatchlistCardLiveStats | null {
+  const { changePctByCoinId, startPriceUsdByCoinId } = chart
+  const liveRows = useMemo(
+    () =>
+      coins.map((coin) => ({
+        coinId: String(coin.id),
+        symbol: coin.symbol,
+        referencePriceUsd: coin.quote.USD.price,
+      })),
+    [coins],
+  )
+  useLivePrices(liveRows)
+
+  const coinIds = useMemo(() => coins.map((coin) => String(coin.id)), [coins])
+  const livePrices = useFreshLivePricesUsd(coinIds)
+
+  return useMemo(() => {
+    if (livePrices.size === 0 || coins.length === 0) return null
+    let positiveCount = 0
+    let negativeCount = 0
+    for (const coin of coins) {
+      const snapshotChange = coin.quote.USD.percent_change_24h
+      const live = liveAdjustedChange({
+        snapshotPriceUsd: coin.quote.USD.price,
+        snapshotChangePct: snapshotChange,
+        livePriceUsd: livePrices.get(String(coin.id)),
+      })
+      const change = live ? live.changePct : snapshotChange
+      if (change > 0) positiveCount += 1
+      else if (change < 0) negativeCount += 1
+    }
+    const aggregateDrift = liveMeanReturnDrift(
+      coins.map((coin) => {
+        const coinId = String(coin.id)
+        return {
+          changePct: changePctByCoinId[coinId],
+          startPriceUsd: startPriceUsdByCoinId[coinId],
+          livePriceUsd: livePrices.get(coinId),
+        }
+      }),
+    )
+    return { aggregateDrift, positiveCount, negativeCount }
+  }, [coins, livePrices, changePctByCoinId, startPriceUsdByCoinId])
 }
 
 /**
@@ -265,11 +334,12 @@ export function WatchlistCardView({
   selected = false,
   onSelect,
   actionsSlot,
+  live = null,
 }: WatchlistCardViewProps) {
   const coinsCount = coinsCountProp ?? coins.length
 
   // Calculate aggregate stats
-  const stats = useMemo(() => {
+  const snapshotStats = useMemo(() => {
     if (!coins.length) {
       return {
         positiveCount: 0,
@@ -285,6 +355,7 @@ export function WatchlistCardView({
       negativeCount,
     }
   }, [coins])
+  const stats = live ?? snapshotStats
 
   // Create avatar data for coin logos
   const avatarData = useMemo(() => {
@@ -301,10 +372,14 @@ export function WatchlistCardView({
       .filter((item): item is { imageUrl: string; profileUrl: string } => item !== null)
   }, [coins])
 
-  const latestAggregateChange = useMemo(() => {
+  const snapshotAggregateChange = useMemo(() => {
     if (!isChartReady) return null
     return aggregateData[aggregateData.length - 1]?.value ?? null
   }, [aggregateData, isChartReady])
+  const latestAggregateChange =
+    snapshotAggregateChange === null
+      ? null
+      : snapshotAggregateChange + (live?.aggregateDrift ?? 0)
 
   const isAggregatePositive = (latestAggregateChange ?? 0) >= 0
 
@@ -481,6 +556,8 @@ export function WatchlistCard({
     isFetching: isChartFetching,
     isPlaceholderData: isChartPlaceholder,
     isChangeUnavailable,
+    changePctByCoinId,
+    startPriceUsdByCoinId,
   } = useCoinGeckoWatchlistAggregateChartIsolated({
     coins,
     timeScale: '1d',
@@ -496,6 +573,8 @@ export function WatchlistCard({
     !isChangeUnavailable &&
     !isChartReady &&
     (isChartLoading || isChartFetching || isChartPlaceholder)
+
+  const live = useWatchlistCardLiveStats(coins, { changePctByCoinId, startPriceUsdByCoinId })
 
   const isPersisted = isPersistedWatchlistGroup(group)
   const handleSelect =
@@ -515,6 +594,7 @@ export function WatchlistCard({
       loadingPhaseKey={group._id}
       selected={selected}
       onSelect={handleSelect}
+      live={live}
       actionsSlot={
         isPersisted && (onEdit || onDelete) ? (
           <WatchlistCardActionsMenu

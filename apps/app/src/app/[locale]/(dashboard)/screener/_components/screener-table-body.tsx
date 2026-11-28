@@ -1,5 +1,6 @@
 "use client";
 
+import { useLivePrices } from "@/hooks/use-live-prices";
 import type { CoinMarketData } from "@/types/coins";
 import type { Table } from "@tanstack/react-table";
 import { cn } from "@v1/ui/cn";
@@ -19,9 +20,12 @@ export function ScreenerTableBody({
   selectedCoins,
   hasSelectedCoins,
   onCoinSelect,
+  streamLivePrices = false,
 }: {
   table: Table<CoinMarketData>;
   status?: ScreenerTableStatus | null;
+  /** Stream live prices for the rendered rows. Off for showcase data (login preview). */
+  streamLivePrices?: boolean;
   selectedCoins: Set<string>;
   hasSelectedCoins: boolean;
   onCoinSelect: (coinId: string, selected: boolean) => void;
@@ -42,6 +46,18 @@ export function ScreenerTableBody({
   const visibleRows = useMemo(() => {
     return rows.slice(0, visibleCount);
   }, [rows, visibleCount]);
+
+  // Stream live prices for the rows that are rendered, in display order.
+  const liveRows = useMemo(
+    () =>
+      visibleRows.map((row) => ({
+        coinId: String(row.original.id),
+        symbol: row.original.symbol,
+        referencePriceUsd: row.original.quote.USD.price,
+      })),
+    [visibleRows],
+  );
+  useLivePrices(liveRows, streamLivePrices);
 
   const hasMore = visibleCount < rowCount;
   const bodyClassName = cn(

@@ -35,6 +35,7 @@ export function PreviewOverviewView({
       <div className="col-span-5 space-y-4">
         <PortfolioValueCard
           displayValueUsd={overview.valueUsd}
+          livePositions={null}
           hasHoldings
           rangeChange={overview.rangeChange}
           chartNote={null}
