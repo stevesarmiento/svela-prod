@@ -32,6 +32,8 @@ final class TokenChartStore {
   /// True from the start of an overlay pass until its final publish; a cancelled pass leaves
   /// hull/projection/dailyOhlcv/indicators describing older data than `data`.
   @ObservationIgnored private var derivedStale = false
+  /// The chart data changed since the overlays were last computed.
+  @ObservationIgnored private var needsOverlays = false
 
   // MARK: Derived (stored; rewritten only when their inputs change)
 
@@ -49,12 +51,38 @@ final class TokenChartStore {
   /// Bumped by every `start`, so a load that outlives a restart cannot write stale data.
   private var loadGeneration = 0
 
-  init(coinId: String, market: MarketAPI, cache: QueryCache, initialQuote: CoinQuote?) {
+  init(coinId: String, market: MarketAPI, cache: QueryCache, initialQuote: CoinQuote?, scale: TimeScale = .d30) {
     self.coinId = coinId
     self.market = market
     self.cache = cache
     self.quote = initialQuote
+    self.scale = scale
+    seedFromCache()
   }
+
+  /// Paints what the cache already holds, of any age, without waiting: a page opens on a chart
+  /// rather than a loader and a range switch is immediate, and `load` then revalidates over it.
+  /// A 1D chart nobody has requested yet borrows the last day of the 7-day series the watchlist
+  /// rows already loaded.
+  private func seedFromCache() {
+    let scale = self.scale
+    var seeded = false
+    if let cached: MarketChartResponse = cache.peekNow(chartKey(scale.tokenChartDaysParam)) {
+      seeded = publish(cached, scale: scale)
+    } else if scale == .d1, let week: MarketChartResponse = cache.peekNow(chartKey(TimeScale.d7.tokenChartDaysParam)) {
+      seeded = publish(week.clipped(toLastDays: 1), scale: scale)
+    }
+    guard seeded else { return }
+    Perf.mark("chart-seeded-from-cache points=\(data.line.count)")
+    if scale == .d1 || scale == .d7 {
+      // Indicators need the 90-day history; without it cached, `load` computes them when it lands.
+      if let history: MarketChartResponse = cache.peekNow(chartKey(TimeScale.d30.tokenChartDaysParam)) { publishWarmup(history) }
+    } else {
+      publishWarmup(nil)
+    }
+  }
+
+  private func chartKey(_ days: String) -> QueryCache.Key { QueryCache.Key("market-chart", coinId, days) }
 
   /// Short price windows use the same 90-day indicator history as the web 1M view.
   var indicatorScale: TimeScale { scale == .d1 || scale == .d7 ? .d30 : scale }
@@ -70,25 +98,37 @@ final class TokenChartStore {
     loadGeneration += 1
     indicatorTask?.cancel()
     indicatorTask = nil
+    let scaleChanged = self.scale != scale
     self.scale = scale
+    fastPollCount = 0
+    if scaleChanged { seedFromCache() }
     pollTask?.cancel()
     pollTask = Task { [weak self] in
       guard let self else { return }
-      // Cache-first: a bulk watchlist fetch seeds this coin's quote entry.
-      await refreshQuote()
+      // The quote and the chart are independent requests: neither waits for the other. (A bulk
+      // watchlist fetch usually seeded this coin's quote entry already.)
+      async let quoteRefresh: Void = refreshQuote()
       var warmingPoll = false
+      var firstPass = true
       while !Task.isCancelled {
         // A warming re-poll must bypass the cache: its entry stays "fresh" for two minutes and
         // would hand back the same thin payload the server has since filled in.
         await load(force: warmingPoll)
+        if firstPass {
+          firstPass = false
+          // The chart may have landed before the quote: fold the quote's price in once it is here.
+          await quoteRefresh
+          if !Task.isCancelled { applyLatestQuotePrice() }
+        }
         let points = data.line.count
         let interval: Duration
+        // Bounded for the life of this start: a coin the server never fills in stops fast-polling
+        // after two minutes instead of resetting the count and polling every five seconds forever.
         if (points < 2 || isWarmingUp) && fastPollCount < 24 {
           fastPollCount += 1
           warmingPoll = true
           interval = .seconds(5)
         } else {
-          fastPollCount = 0
           warmingPoll = false
           interval = QueryPolicy.chart.refetchInterval ?? .seconds(120)
         }
@@ -101,6 +141,7 @@ final class TokenChartStore {
 
   func setScale(_ next: TimeScale) {
     guard next != scale else { return }
+    Perf.mark("scale-switch \(next)")
     isLoading = true
     start(scale: next)
   }
@@ -150,46 +191,14 @@ final class TokenChartStore {
       async let primary = fetchChart(days: scale.tokenChartDaysParam, force: force)
       async let warmup = fetchWarmupHistory(force: force, enabled: scale == .d1 || scale == .d7)
       let response = try await primary
+      Perf.mark("chart-response points=\(response.data.prices.count)")
       guard !Task.isCancelled, generation == loadGeneration, scale == self.scale else { return }
-      let prices = response.data.prices.map { ChartSeries.RawPoint(time: $0.time, value: $0.value) }
-      let volumes = response.data.volumes.map { ChartSeries.RawPoint(time: $0.time, value: $0.value) }
-      let mcaps = response.data.market_caps.map { ChartSeries.RawPoint(time: $0.time, value: $0.value) }
-      let observed = ChartSeries.parseMarketChart(prices: prices, volumes: volumes, marketCaps: mcaps, scale: scale)
-      var parsed = observed ?? fallbackData()
-      let observedNow = observed != nil
-      let observedChanged = hasObservedHistory != observedNow
-      if observedChanged { hasObservedHistory = observedNow }
-      let scaleChanged = dataScale != scale
-      if scaleChanged { dataScale = scale }
-      if let p = quote?.currentPrice, p > 0 {
-        // When the API omits `lastUpdatedDate` the synthetic point moves every poll and the
-        // write-on-change below degrades to a rewrite; harmless, just not silent.
-        let t = Int((quote?.lastUpdatedDate ?? Date()).timeIntervalSince1970)
-        if t >= (parsed.line.last?.epochSeconds ?? Int.min) {
-          parsed = ChartSeries.upsertLatestPrice(parsed, latestPrice: p, atEpochSeconds: t)
-        }
-      }
-      let dataChanged = parsed != data
-      if dataChanged { data = parsed }
-      if dataChanged || scaleChanged || observedChanged { refreshDerived() }
-      let stale = response.status?.stale ?? false
-      if isStale != stale { isStale = stale }
-      let points = response.status?.points.map { Int($0) } ?? parsed.line.count
-      let warming = (response.status?.warmupRequested ?? false) || points < 2 || !observedNow
-      if isWarmingUp != warming { isWarmingUp = warming }
-      if error != nil { error = nil }
-      if isLoading { isLoading = false }
+      publish(response, scale: scale)
+      Perf.mark("chart-data-published points=\(data.line.count)")
       let warmupResponse = await warmup
+      Perf.mark("warmup-response")
       guard !Task.isCancelled, generation == loadGeneration, scale == self.scale else { return }
-      let history = warmupResponse.flatMap { history in
-        ChartSeries.parseMarketChart(
-          prices: history.data.prices.map { .init(time: $0.time, value: $0.value) },
-          volumes: history.data.volumes.map { .init(time: $0.time, value: $0.value) },
-          marketCaps: [], scale: .d30)
-      }
-      let historyChanged = history != indicatorHistory
-      if historyChanged { indicatorHistory = history }
-      if dataChanged || historyChanged || scaleChanged || indicators == nil || derivedStale { recomputeOverlays() }
+      publishWarmup(warmupResponse)
     } catch is CancellationError {
       return
     } catch {
@@ -199,6 +208,70 @@ final class TokenChartStore {
       if data.line.isEmpty { data = fallbackData(); refreshDerived(); recomputeOverlays() }
     }
     if isLoading { isLoading = false }
+  }
+
+  /// Writes one chart response into the store. Nothing is written unless it changed. Returns
+  /// whether the response carried a drawable history.
+  @discardableResult
+  private func publish(_ response: MarketChartResponse, scale: TimeScale) -> Bool {
+    let prices = response.data.prices.map { ChartSeries.RawPoint(time: $0.time, value: $0.value) }
+    let volumes = response.data.volumes.map { ChartSeries.RawPoint(time: $0.time, value: $0.value) }
+    let mcaps = response.data.market_caps.map { ChartSeries.RawPoint(time: $0.time, value: $0.value) }
+    let observed = ChartSeries.parseMarketChart(prices: prices, volumes: volumes, marketCaps: mcaps, scale: scale)
+    let observedNow = observed != nil
+    let observedChanged = hasObservedHistory != observedNow
+    if observedChanged { hasObservedHistory = observedNow }
+    let scaleChanged = dataScale != scale
+    if scaleChanged { dataScale = scale }
+    let parsed = withLatestQuotePrice(observed ?? fallbackData())
+    let dataChanged = parsed != data
+    if dataChanged { data = parsed }
+    if dataChanged || scaleChanged || observedChanged { refreshDerived() }
+    if dataChanged || scaleChanged { needsOverlays = true }
+    let stale = response.status?.stale ?? false
+    if isStale != stale { isStale = stale }
+    let points = response.status?.points.map { Int($0) } ?? parsed.line.count
+    let warming = (response.status?.warmupRequested ?? false) || points < 2 || !observedNow
+    if isWarmingUp != warming { isWarmingUp = warming }
+    if error != nil { error = nil }
+    if isLoading { isLoading = false }
+    return observedNow
+  }
+
+  /// Writes the 90-day indicator history (nil on ranges that are their own history) and
+  /// recomputes the overlays when anything they are built from changed.
+  private func publishWarmup(_ response: MarketChartResponse?) {
+    let history = response.flatMap { history in
+      ChartSeries.parseMarketChart(
+        prices: history.data.prices.map { .init(time: $0.time, value: $0.value) },
+        volumes: history.data.volumes.map { .init(time: $0.time, value: $0.value) },
+        marketCaps: [], scale: .d30)
+    }
+    let historyChanged = history != indicatorHistory
+    if historyChanged { indicatorHistory = history }
+    if needsOverlays || historyChanged || indicators == nil || derivedStale {
+      needsOverlays = false
+      recomputeOverlays()
+    }
+  }
+
+  /// The quote's price as the chart's last point, when it is newer than the history.
+  private func withLatestQuotePrice(_ parsed: ParsedChartData) -> ParsedChartData {
+    guard let p = quote?.currentPrice, p > 0 else { return parsed }
+    // When the API omits `lastUpdatedDate` the synthetic point moves every poll and the
+    // write-on-change in `publish` degrades to a rewrite; harmless, just not silent.
+    let t = Int((quote?.lastUpdatedDate ?? Date()).timeIntervalSince1970)
+    guard t >= (parsed.line.last?.epochSeconds ?? Int.min) else { return parsed }
+    return ChartSeries.upsertLatestPrice(parsed, latestPrice: p, atEpochSeconds: t)
+  }
+
+  /// A quote that arrived after the chart did: bring the chart's last point up to it.
+  private func applyLatestQuotePrice() {
+    guard hasObservedHistory, !data.line.isEmpty else { return }
+    let next = withLatestQuotePrice(data)
+    guard next != data else { return }
+    data = next
+    refreshDerived()
   }
 
   /// `generateFallbackData`: flat daily line anchored at the quote price (no fake movement); empty without a price.
@@ -239,6 +312,7 @@ final class TokenChartStore {
     let data = self.data
     let history = indicatorHistory ?? data
     let warming = isWarmingUp
+    Perf.mark("overlays-begin bars=\(history.ohlc.count)")
     indicatorTask = Task.detached(priority: .userInitiated) { [weak self] in
       let bars = Self.indicatorBars(history)
       let daily = ChartSeries.bucketizeOHLCV(bars, bucketSeconds: 86_400)
@@ -252,6 +326,7 @@ final class TokenChartStore {
         if self.hull != hull { self.hull = hull }
         if self.projection != quickProjection { self.projection = quickProjection }
         if self.dailyOhlcv != daily { self.dailyOhlcv = daily }
+        Perf.mark("hull-published")
       }
       guard !Task.isCancelled else { return }
       let bundle = IndicatorBundle.compute(bars: bars, scale: indicatorScale)
@@ -270,6 +345,7 @@ final class TokenChartStore {
         if self.indicators != bundle { self.indicators = bundle; self.indicatorCharts = charts }
         self.isComputingIndicators = false
         self.derivedStale = false
+        Perf.mark("indicators-published")
         if self.projection != projection { self.projection = projection }
       }
     }

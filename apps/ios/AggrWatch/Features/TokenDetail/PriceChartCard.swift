@@ -7,15 +7,17 @@ import SwiftUI
 struct PriceChartCard: View {
   let store: TokenChartStore
   @Binding var scale: TimeScale
+  let style: PriceChartStyle
   /// The token page's scrub store: selections are published through it and the tooltip reads
   /// the renderer x it recorded.
   let chrome: TokenPageChrome
   @Environment(AppEnvironment.self) private var env
   @State private var lineColor: LivelineColor
 
-  init(store: TokenChartStore, scale: Binding<TimeScale>, chrome: TokenPageChrome) {
+  init(store: TokenChartStore, scale: Binding<TimeScale>, style: PriceChartStyle = .line, chrome: TokenPageChrome) {
     self.store = store
     _scale = scale
+    self.style = style
     self.chrome = chrome
     // Seed from the cache so a revisited token never flashes a white first frame.
     _lineColor = State(initialValue: TokenLineColor.cached(symbol: store.quote?.symbol ?? store.coinId,
@@ -33,7 +35,7 @@ struct PriceChartCard: View {
                      showPrice: true, showMarketCap: true,
                      isLoading: store.isLoading, isWarmingUp: store.isWarmingUp,
                      hasObservedHistory: store.hasObservedHistory, isActive: env.isSceneActive, simplified: true,
-                     lineColor: lineColor,
+                     lineColor: lineColor, style: style,
                      onSelection: { chrome.setSelection($0) })
         .equatable()
         .frame(height: 260)
@@ -42,7 +44,6 @@ struct PriceChartCard: View {
             PriceScrubTooltip(selection: selection, x: chrome.selectionX ?? 0, scale: store.dataScale)
           }
         }
-      TimeScalePicker(scales: TimeScale.tokenScales, selection: $scale)
       if store.error != nil {
         HStack(spacing: 8) {
           Text(store.hasObservedHistory ? "Couldn’t refresh chart" : "Price history unavailable")

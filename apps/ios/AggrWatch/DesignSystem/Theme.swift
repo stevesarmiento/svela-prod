@@ -14,7 +14,9 @@ nonisolated enum Theme {
   static let secondaryText = Color(white: 0.64)
   static let mutedText = Color(white: 0.40)
 
-  /// Warm sand accent (`AccentColor` in the asset catalog).
+  /// White accent (`AccentColor` in the asset catalog): icons and tinted controls read as plain
+  /// white on the dark UI. Anything that draws white content ON the accent (a switch's knob)
+  /// needs its own colour.
   static let accent = Color("AccentColor")
 
   /// Tailwind green-500 / red-500, parsed once from the web palette strings.

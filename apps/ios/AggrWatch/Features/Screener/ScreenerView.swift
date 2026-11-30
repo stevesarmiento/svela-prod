@@ -72,6 +72,8 @@ extension ScreenerView {
 private struct FilterEditTarget: Identifiable { let index: Int?; var id: String { index.map(String.init) ?? "new" } }
 
 private struct ScreenerContent: View {
+  /// Rows streamed live, from the top of the current sort; the rest keep their quote price.
+  private static let liveRowLimit = 150
   @Bindable var store: ScreenerStore
   @Binding var showPrompt: Bool
   @Binding var editingFilterIndex: Int??
@@ -131,6 +133,7 @@ private struct ScreenerContent: View {
     .listStyle(.plain)
     .searchable(text: Binding(get: { store.q }, set: { store.setQ($0) }), placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search tokens")
     .refreshable { store.refetch() }
+    .livePrices(rows.prefix(Self.liveRowLimit).map { LiveRow(coinId: $0.coingeckoId, symbol: $0.symbol, referencePriceUsd: $0.currentPrice) }, scope: "screener")
     .onAppear { registerSelection(rows) }
     .onChange(of: store.rowsRevision) { _, _ in registerSelection(store.sortedRows) }
     .onChange(of: env.router.sheet) { _, sheet in
@@ -156,7 +159,7 @@ struct ScreenerRowView: View {
         Text(row.symbol.uppercased()).font(.subheadline.weight(.bold))
         Text(LogoOverrides.cleanTokenName(row.name)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
         Spacer()
-        if loading { SkeletonBlock(height: 12, width: 64) } else { UsdText(value: row.currentPrice, font: .number(.footnote, weight: .regular)) }
+        if loading { SkeletonBlock(height: 12, width: 64) } else { LiveUsdText(coinId: row.coingeckoId, snapshot: row.currentPrice, font: .number(.footnote, weight: .regular)) }
       }
       HStack(spacing: 10) {
         if loading {
@@ -167,7 +170,7 @@ struct ScreenerRowView: View {
         }
         Spacer()
         if !loading, let pct = row.priceChangePercentage24h {
-          MoveWithBadge(usdMove: row.currentPrice.flatMap { MarketMetrics.usdMove(priceUsd: $0, percentChange: pct) }, pct: pct, animated: false)
+          LiveMoveWithBadge(coinId: row.coingeckoId, snapshotPrice: row.currentPrice, snapshotPct: pct)
         } else if !loading {
           Text("—").font(.caption).foregroundStyle(.secondary)
         }

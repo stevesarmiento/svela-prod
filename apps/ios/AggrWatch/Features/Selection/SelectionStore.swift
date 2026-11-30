@@ -11,6 +11,15 @@ final class SelectionStore {
 
   struct BulkRemoveError: Error { let removedCount: Int; let failedCount: Int }
 
+  /// For search lists, where a selection is added to or removed from the target watchlist.
+  struct WatchlistAction {
+    enum Kind { case add, remove }
+    let watchlistName: String
+    /// Remove when every selected token is already in the watchlist; add (the missing ones) otherwise.
+    let kind: (_ ids: [String]) -> Kind
+    let perform: (_ ids: [String], _ kind: Kind) async throws -> Void
+  }
+
   private(set) var selected: Set<String> = [] {
     didSet {
       selectionSnapshot = selected
@@ -34,6 +43,8 @@ final class SelectionStore {
   /// nil for read-only tables (screener) → the dock hides Remove.
   var onRemove: ((_ ids: [String]) async throws -> Void)?
   var onAnalyze: ((_ ids: [String]) -> Void)?
+  /// Set for search lists, which offer this in place of Analyze.
+  var watchlistAction: WatchlistAction?
   /// Owner token so a screen leaving can release the selection without clobbering another's.
   private(set) var ownerId: String?
 
@@ -46,12 +57,14 @@ final class SelectionStore {
   var totalCount: Int { selectableIds.count }
   var allSelected: Bool { !selectableIds.isEmpty && selected.count == selectableIds.count }
 
-  func register(owner: String, selectableIds: [String], onRemove: ((_ ids: [String]) async throws -> Void)?, onAnalyze: ((_ ids: [String]) -> Void)?) {
+  func register(owner: String, selectableIds: [String], onRemove: ((_ ids: [String]) async throws -> Void)?,
+                onAnalyze: ((_ ids: [String]) -> Void)?, watchlistAction: WatchlistAction? = nil) {
     if ownerId != owner { clear() }
     ownerId = owner
     self.selectableIds = selectableIds
     self.onRemove = onRemove
     self.onAnalyze = onAnalyze
+    self.watchlistAction = watchlistAction
     // A loaded empty list must not leave stale actions enabled.
     let remaining = selected.intersection(selectableIds)
     if remaining != selected { selected = remaining }
@@ -59,7 +72,13 @@ final class SelectionStore {
 
   func release(owner: String) {
     guard ownerId == owner else { return }
-    clear(); selectableIds = []; onRemove = nil; onAnalyze = nil; ownerId = nil
+    clear(); selectableIds = []; onRemove = nil; onAnalyze = nil; watchlistAction = nil; ownerId = nil
+  }
+
+  /// What the watchlist segment would do with the current selection.
+  var watchlistActionKind: WatchlistAction.Kind? {
+    guard let watchlistAction, !selected.isEmpty else { return nil }
+    return watchlistAction.kind(Array(selected))
   }
 
   func toggle(_ id: String) {
@@ -87,8 +106,28 @@ final class SelectionStore {
     if openRowID != nil { openRowID = nil }
   }
   func reset() {
-    clear(); selectableIds = []; onRemove = nil; onAnalyze = nil; ownerId = nil
+    clear(); selectableIds = []; onRemove = nil; onAnalyze = nil; watchlistAction = nil; ownerId = nil
     isRemoving = false
+  }
+
+  /// Adds the selection to the target watchlist, or removes it, per `watchlistActionKind`.
+  func performWatchlistAction(toasts: ToastCenter) async {
+    guard let watchlistAction, let kind = watchlistActionKind, !isRemoving else { return }
+    let ids = Array(selected)
+    let owner = ownerId
+    isRemoving = true
+    defer { isRemoving = false }
+    do {
+      try await watchlistAction.perform(ids, kind)
+      if ownerId == owner { clear() }
+      let count = "\(ids.count) \(ids.count == 1 ? "token" : "tokens")"
+      switch kind {
+      case .add: toasts.success("Added \(count) to \(watchlistAction.watchlistName)")
+      case .remove: toasts.success("Removed \(count) from \(watchlistAction.watchlistName)")
+      }
+    } catch {
+      toasts.error("Could not update watchlist", error.localizedDescription)
+    }
   }
 
   /// `handleRemoveSelected` with the partial-success toast copy.
@@ -110,6 +149,15 @@ final class SelectionStore {
   }
 }
 
+/// For the buttons inside a `SelectableRow`. It draws nothing of its own: the card shows the
+/// press, and the row sets its own opacity while selecting. A `.plain` button would dim its
+/// label whenever selection mode disables the row's controls, selected rows included.
+struct TokenRowButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+  }
+}
+
 /// Shared card wrapper for watchlist, comparison, and screener tokens.
 struct SelectableRow<Content: View>: View {
   let id: String
@@ -118,19 +166,30 @@ struct SelectableRow<Content: View>: View {
   var onBookmark: (() async -> Void)? = nil
   var isBookmarked = false
   var backgroundColor: Color? = nil
+  /// False for plain lists (search): no swipe, long press or tap selects the row.
+  var canSelect = true
+  /// Bare at rest: no card surface and no side padding, so the row's content lines up with the
+  /// headers around it. The card comes back while selecting, swiping, or confirming a star.
+  var bareWhenIdle = false
   @ViewBuilder var content: () -> Content
   @Environment(AppEnvironment.self) private var env
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var isRemoving = false
+  /// The star / unstar confirmation playing on this row (badge on the logo, shine, tint).
+  @State private var favoriteFeedback: TokenFavoriteFeedback?
+
+  /// The right swipe stars a token that can be added to the watchlist, and unstars otherwise.
+  private var favoriteAction: TokenFavoriteAction { onBookmark != nil && !isBookmarked ? .star : .unstar }
 
   var body: some View {
     @Bindable var selection = env.selection
     TokenSwipeCard(
       id: id, openRowID: $selection.openRowID,
-      isSelected: selection.isSelected(id), inSelectionMode: selection.isActive,
+      isSelected: selection.isSelected(id), inSelectionMode: canSelect && selection.isActive,
+      canSelect: canSelect,
       onToggleSelection: { selection.toggle(id) }, deleteTitle: removalTitle,
-      deleteAccessibilityLabel: onBookmark != nil && !isBookmarked ? "Add to watchlist" : "Remove from watchlist",
-      deleteIcon: onBookmark != nil && !isBookmarked ? "bookmark.fill" : "bookmark.slash.fill",
+      deleteAccessibilityLabel: favoriteAction == .star ? "Add to watchlist" : "Remove from watchlist",
+      favoriteAction: favoriteAction,
       requiresDeleteConfirmation: onBookmark == nil || isBookmarked,
       onDelete: onBookmark.map { bookmark in {
         guard !isRemoving else { return }
@@ -151,7 +210,11 @@ struct SelectableRow<Content: View>: View {
     ) {
       HStack(spacing: 10) {
         content()
-        if selection.isActive {
+          .environment(\.tokenFavoriteFeedback, favoriteFeedback)
+          .environment(\.tokenRowIsSelecting, canSelect && selection.isActive)
+          // While selecting, the chosen rows stay at full strength and the rest step back.
+          .opacity(canSelect && selection.isActive && !selection.isSelected(id) ? 0.45 : 1)
+        if canSelect && selection.isActive {
           Image(systemName: selection.isSelected(id) ? "checkmark.circle.fill" : "circle.dashed")
             .font(.title3).foregroundStyle(selection.isSelected(id) ? Color.accentColor : .secondary)
             .opacity(selection.isSelected(id) ? 1 : 0.5)
@@ -160,18 +223,56 @@ struct SelectableRow<Content: View>: View {
             .accessibilityHidden(true)
         }
       }
-      .padding(14)
-      .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-      .background(backgroundColor ?? (selection.isSelected(id) ? Theme.elevated : Theme.surface), in: .rect(cornerRadius: Theme.Radius.md))
-      .clipShape(.rect(cornerRadius: Theme.Radius.md))
-      .contentShape(.rect(cornerRadius: Theme.Radius.md))
+      .modifier(SelectableRowCard(
+        // Bare rows become cards while selecting, swiping, or confirming a star.
+        showsCard: !bareWhenIdle || (canSelect && selection.isActive) || favoriteFeedback != nil,
+        fill: backgroundColor ?? (selection.isSelected(id) ? Theme.elevated : Theme.surface),
+        wash: (favoriteFeedback?.action.color ?? .clear).opacity(favoriteFeedback?.action == .star ? 0.10 : 0.14)))
       .animation(Motion.animation(Motion.ui, reduceMotion: reduceMotion), value: selection.isActive)
       .animation(Motion.animation(Motion.ui, reduceMotion: reduceMotion), value: selection.isSelected(id))
       .onLongPressGesture {
+        guard canSelect else { return }
         withAnimation(Motion.animation(Motion.ui, reduceMotion: reduceMotion)) { selection.toggle(id) }
       }
     }
     .disabled(isRemoving || selection.isRemoving)
+    .onChange(of: isBookmarked) { _, bookmarked in
+      withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.24, bounce: 0.18)) {
+        favoriteFeedback = TokenFavoriteFeedback(action: bookmarked ? .star : .unstar)
+      }
+    }
+    .onDisappear { favoriteFeedback = nil }
+    .task(id: favoriteFeedback?.id) {
+      guard let feedback = favoriteFeedback else { return }
+      do { try await Task.sleep(for: .milliseconds(900)) } catch { return }
+      guard !Task.isCancelled, favoriteFeedback?.id == feedback.id else { return }
+      withAnimation(.easeOut(duration: 0.22)) { favoriteFeedback = nil }
+    }
+  }
+}
+
+/// The row's card: side padding, the action wash, and the surface. Reads the swipe state the
+/// card wrapper publishes below it, so a bare row turns into a card as soon as it slides.
+private struct SelectableRowCard: ViewModifier {
+  let showsCard: Bool
+  let fill: Color
+  let wash: Color
+  @Environment(\.tokenRowIsSwiping) private var isSwiping
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  func body(content: Content) -> some View {
+    let showsCard = showsCard || isSwiping
+    content
+      // Bare, the content sits where an open watchlist header's content does.
+      .padding(.horizontal, showsCard ? 14 : 6)
+      .padding(.vertical, 14)
+      .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+      // The card takes a wash of the action's colour while the confirmation plays.
+      .background(wash, in: .rect(cornerRadius: Theme.Radius.md))
+      .background(showsCard ? fill : .clear, in: .rect(cornerRadius: Theme.Radius.md))
+      .clipShape(.rect(cornerRadius: Theme.Radius.md))
+      .contentShape(.rect(cornerRadius: Theme.Radius.md))
+      .animation(Motion.animation(Motion.ui, reduceMotion: reduceMotion), value: showsCard)
   }
 }
 

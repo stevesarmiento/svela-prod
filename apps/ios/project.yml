@@ -72,6 +72,7 @@ targets:
             CFBundleURLSchemes: [aggrwatch]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Connects to the aggr.watch development server on your local network.
     entitlements:
       path: AggrWatch/App/AggrWatch.entitlements
       properties: {}

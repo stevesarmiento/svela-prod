@@ -33,6 +33,11 @@ struct OverviewView: View {
           }
           .padding(16)
           .padding(.bottom, 32)
+          // Held coins first (the headline value), then everything breadth covers.
+          .livePrices((store.positions.map(\.coinId) + store.watchlistCoinIds.sorted()).map { id in
+            let quote = env.watchlistData.quote(id)
+            return LiveRow(coinId: id, symbol: quote?.symbol, referencePriceUsd: quote?.currentPrice)
+          }, scope: "overview")
         }
       } else {
         RingLoader(size: .large).padding(.top, 80)
@@ -47,6 +52,7 @@ struct OverviewView: View {
     }
     .task(id: LifecycleKey(ready: env.isReadyForUserData, active: env.isSceneActive, userId: env.clerkSession.user?.id)) {
       if store == nil { store = OverviewStore(repo: env.overview, watchlistData: env.watchlistData, market: env.market, cache: env.queryCache) }
+      store?.realtime = env.realtime
       guard let store else { return }
       // Subscriptions outlive tab switches: `start()` is a no-op while they are running, and the
       // positions key survives `stop()` so resuming never fans the chart fetches out again.

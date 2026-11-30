@@ -9,6 +9,11 @@ struct AggrWatchApp: App {
   @Environment(\.scenePhase) private var scenePhase
 
   init() {
+    Perf.mark("app-init-start")
+    #if DEBUG
+    FrameMonitor.shared.start()
+    #endif
+    defer { Perf.mark("app-init-end") }
     AppTypography.configureNavigation()
     #if DEBUG
     if PreviewData.isRunning {
@@ -39,10 +44,13 @@ struct AggrWatchApp: App {
           }
         }
         .onChange(of: scenePhase) { _, phase in
-          if phase == .active {
-            Task { await environment.handleForeground() }
-          } else {
-            environment.handleBackground()
+          // `.inactive` is Control Centre, a notification banner pulled down, or a glance at the
+          // app switcher: the app is still on screen. Only a real trip to the background gives up
+          // the price socket and restarts every screen's data on return.
+          switch phase {
+          case .active: Task { await environment.handleActive() }
+          case .background: environment.handleBackground()
+          default: break
           }
         }
     }

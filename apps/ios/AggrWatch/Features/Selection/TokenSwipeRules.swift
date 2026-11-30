@@ -5,8 +5,9 @@ import CoreGraphics
 /// release means. Kept SwiftUI/UIKit-free so the thresholds are testable the
 /// same way `TransportRules` is.
 ///
-/// Positive travel is a RIGHT swipe (removal panel on the leading edge);
-/// negative travel is a LEFT swipe (selection panel on the trailing edge).
+/// Positive travel stars / unstars (a LEFT swipe, panel on the trailing edge);
+/// negative travel selects (a RIGHT swipe, panel on the leading edge).
+/// `TokenSwipeCard` maps screen direction onto these.
 enum TokenSwipeRules {
     enum Intent: Equatable { case pending, horizontal, scroll }
     static func intent(dx: CGFloat, dy: CGFloat) -> Intent {

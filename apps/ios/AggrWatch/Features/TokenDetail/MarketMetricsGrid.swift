@@ -79,14 +79,9 @@ struct MarketMetricsGrid: View, Equatable {
   }
 
   var body: some View {
-    VStack(spacing: 24) {
-      RuledSectionHeading(title: "Market Stats")
-
-      VStack(spacing: 0) {
-        metricRows(metrics)
-      }
+    VStack(spacing: 0) {
+      metricRows(metrics)
     }
-    .padding(.top, 12)
     // An explicit container: its identifier must not cascade onto the `token-stat-*` rows.
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("token-market-stats")
@@ -138,9 +133,11 @@ struct MarketMetricsGrid: View, Equatable {
 
   @ViewBuilder private func metricValue(_ metric: Metric) -> some View {
     Group {
-      if metric.id == "perf", let pct = quote?.priceChangePercentage24h, pct.isFinite,
-         let price = alignedPrice ?? quote?.currentPrice, price.isFinite, price > 0 {
-        MoveWithBadge(usdMove: MarketMetrics.usdMove(priceUsd: price, percentChange: pct), pct: pct)
+      if metric.id == "perf", let quote, let pct = quote.priceChangePercentage24h, pct.isFinite,
+         let price = alignedPrice ?? quote.currentPrice, price.isFinite, price > 0 {
+        // The one row that follows the live price; it observes the coin on its own, so the
+        // grid's equatable inputs (and the formatted rows) stay untouched by ticks.
+        LiveMoveWithBadge(coinId: quote.id, snapshotPrice: price, snapshotPct: pct, animated: true)
       } else {
         Text(metric.id == "perf" ? "—" : metric.value)
           .fontWeight(.semibold).monospacedDigit()

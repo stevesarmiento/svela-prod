@@ -27,6 +27,8 @@ public enum ChartSeries {
   /// `pickMarketChartBucketSeconds`
   public static func marketChartBucketSeconds(scale: TimeScale, prices: [RawPoint]) -> Int {
     switch scale {
+    // A day keeps CoinGecko's five-minute cadence; hourly bars read as a smoothed line.
+    case .d1: return 5 * 60
     case .d30: return 4 * 3600
     case .max: return 24 * 3600
     case .y2:

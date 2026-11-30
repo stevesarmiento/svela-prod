@@ -143,6 +143,9 @@ struct AggrSparkline: View, Equatable {
   var color: Color = .white.opacity(0.65)
   var lineWidth: Double = 1.4
   var fadeLeading = true
+  /// Off for a sparkline outside any scroll view (a page header): scroll visibility never
+  /// reports there, and a pending report would leave the line paused before its first frame.
+  var pausesWhenScrolledOut = true
   @State private var isVisible = true
   @State private var preparation = SparklinePreparation()
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -166,7 +169,7 @@ struct AggrSparkline: View, Equatable {
                          startPoint: .leading, endPoint: .trailing)
         } else { Color.black }
       }
-      .onScrollVisibilityChange(threshold: 0.01) { isVisible = $0 }
+      .onScrollVisibilityChange(threshold: 0.01) { if pausesWhenScrolledOut { isVisible = $0 } }
       .allowsHitTesting(false).accessibilityHidden(true)
   }
 

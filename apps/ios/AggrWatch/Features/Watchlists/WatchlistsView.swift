@@ -26,7 +26,7 @@ struct WatchlistsView: View {
           ScrollView {
             EmptyState(illustration: .watchlists, title: "Build your first watchlist",
                        message: "Add tokens, track your groups’ performance, and spot trends at a glance.",
-                       actionTitle: "Create Watchlist") { router.sheet = .createGroup }
+                       actionTitle: "Create Watchlist") { router.watchlistSetup = .init(sourceID: nil) }
               .padding(.top, 24)
           }
         } else {
@@ -156,13 +156,14 @@ private struct WatchlistNavigationHeader: View {
     HStack {
       SettingsProfileButton()
       Spacer(minLength: 0)
-      Button { env.router.sheet = .createGroup } label: {
+      Button { env.router.watchlistSetup = .init(sourceID: WatchlistSetupFlow.headerSourceID) } label: {
         Image("ActionCreateWatchlist").renderingMode(.template)
           .foregroundStyle(.tint)
           .frame(width: Theme.hitTarget, height: Theme.hitTarget)
       }
       .buttonStyle(.plain)
       .glassEffect(.regular.interactive(), in: .circle)
+      .tokenTransitionSource(WatchlistSetupFlow.headerSourceID, cornerRadius: Theme.hitTarget / 2)
       .accessibilityLabel("Create watchlist")
     }
     .overlay {
@@ -210,7 +211,7 @@ private struct WatchlistNavigationHeader: View {
             if !group.isDefault {
               Button(role: .destructive) { onDelete(group) } label: { Label("Delete watchlist", systemImage: "trash.fill") }
             }
-            Button { env.router.sheet = .createGroup } label: { Label("Create watchlist", image: "ActionCreateWatchlist") }
+            Button { env.router.watchlistSetup = .init(sourceID: nil) } label: { Label("Create watchlist", image: "ActionCreateWatchlist") }
           } label: {
             Image(systemName: "ellipsis").frame(width: Theme.hitTarget, height: Theme.hitTarget)
           }
@@ -294,17 +295,97 @@ struct WatchlistSectionHeader: View {
   @Binding var sort: WatchlistCardSort
   var changePeriod = "24h"
   var accessibilityID = "watchlist-sort"
+  /// When set, the control also chooses the range the returns cover, and the header names it.
+  var timeScale: Binding<TimeScale>? = nil
+  /// Drives the range-and-sort panel. The screen draws the trigger and the panel with
+  /// `.rangeAndSortPanel(...)` so they can float over the page. Required alongside `timeScale`.
+  var isPanelPresented: Binding<Bool>? = nil
 
   var body: some View {
-    ListFilterHeader(title: "Your Watchlists", actionLabel: "Sort watchlists",
-                     value: sort.title(changePeriod: changePeriod), isActive: sort != .original,
-                     accessibilityID: accessibilityID) {
-      Picker("Sort watchlists", selection: $sort) {
-        ForEach(WatchlistCardSort.allCases, id: \.self) { option in
-          Text(option.title(changePeriod: changePeriod)).tag(option)
+    let sortTitle = sort.title(changePeriod: changePeriod)
+    if let timeScale, isPanelPresented != nil {
+      ListHeaderRow(title: "Your Watchlists", detail: timeScale.wrappedValue.label) {
+        // The trigger itself is drawn by `.rangeAndSortPanel`, so one can morph into the other.
+        GlassOptionsSlot()
+      }
+    } else {
+      ListFilterHeader(title: "Your Watchlists", actionLabel: "Sort watchlists", value: sortTitle,
+                       isActive: sort != .original, accessibilityID: accessibilityID) {
+        Picker("Sort watchlists", selection: $sort) {
+          ForEach(WatchlistCardSort.allCases, id: \.self) { option in
+            Text(option.title(changePeriod: changePeriod)).tag(option)
+          }
         }
       }
     }
+  }
+}
+
+extension View {
+  /// The Watchlists screens' range-and-sort control: ranges as pills over the sort list, opening
+  /// from the header's filter icon (see `glassOptionsPanel`).
+  func rangeAndSortPanel(isPresented: Binding<Bool>, timeScale: Binding<TimeScale>,
+                         sort: Binding<WatchlistCardSort>, changePeriod: String,
+                         accessibilityID: String) -> some View {
+    glassOptionsPanel(isPresented: isPresented, isActive: sort.wrappedValue != .original,
+                      accessibilityLabel: "Range and sort",
+                      accessibilityValue: "\(timeScale.wrappedValue.label), \(sort.wrappedValue.title(changePeriod: changePeriod))",
+                      accessibilityID: accessibilityID) { dismiss in
+      RangeAndSortPanel(timeScale: timeScale, sort: sort, changePeriod: changePeriod, dismiss: dismiss)
+    }
+  }
+}
+
+/// The range row and the sort list in one panel. Picking a range keeps the panel open so ranges
+/// can be compared; picking a sort closes it, as a menu choice would.
+private struct RangeAndSortPanel: View {
+  let timeScale: Binding<TimeScale>
+  @Binding var sort: WatchlistCardSort
+  let changePeriod: String
+  let dismiss: () -> Void
+
+  var body: some View {
+    VStack(spacing: 0) {
+      RangePillsRow(scales: TimeScale.compareScales, timeScale: timeScale)
+      Divider()
+      VStack(spacing: 0) {
+        ForEach(WatchlistCardSort.allCases, id: \.self) { option in
+          OptionsPanelRow(title: option.title(changePeriod: changePeriod), selected: sort == option) {
+            sort = option
+            Haptics.selection()
+            dismiss()
+          }
+        }
+      }
+      .padding(.vertical, 6)
+    }
+  }
+}
+
+/// Title, an optional current-setting label beside it, and a trailing control.
+struct ListHeaderRow<Trailing: View>: View {
+  let title: String
+  /// A current setting worth reading without opening the control (the time range).
+  var detail: String? = nil
+  @ViewBuilder var trailing: () -> Trailing
+
+  var body: some View {
+    HStack {
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Text(title)
+          .font(.system(.headline, design: .rounded, weight: .semibold))
+          .accessibilityAddTraits(.isHeader)
+        if let detail {
+          Text(detail)
+            .font(.number(.subheadline, weight: .medium))
+            .foregroundStyle(.secondary)
+        }
+      }
+      Spacer()
+      trailing()
+    }
+    .padding(.leading, 22)
+    .padding(.trailing, 12)
   }
 }
 
@@ -317,27 +398,17 @@ struct ListFilterHeader<MenuContent: View>: View {
   @ViewBuilder var menu: () -> MenuContent
 
   var body: some View {
-    HStack {
-      Text(title)
-        .font(.system(.headline, design: .rounded, weight: .semibold))
-        .accessibilityAddTraits(.isHeader)
-      Spacer()
+    ListHeaderRow(title: title) {
       Menu {
         menu()
       } label: {
-        Image(systemName: "line.3.horizontal.decrease")
-          .font(.system(size: 18, weight: .semibold))
-          .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
-          .frame(width: Theme.hitTarget, height: Theme.hitTarget)
-          .contentShape(.rect)
+        FilterTriggerIcon(isActive: isActive)
       }
       .buttonStyle(.plain)
       .accessibilityLabel(actionLabel)
       .accessibilityValue(value)
       .accessibilityIdentifier(accessibilityID)
     }
-    .padding(.leading, 20)
-    .padding(.trailing, 12)
   }
 }
 
@@ -357,6 +428,10 @@ struct WatchlistsGrid: View {
       WatchlistSectionHeader(sort: $sort)
 
       cards(data: data)
+        .livePrices(data.groups.flatMap { data.coinIds(in: $0) }.map { id in
+          let quote = data.quote(id)
+          return LiveRow(coinId: id, symbol: quote?.symbol, referencePriceUsd: quote?.currentPrice)
+        }, scope: "watchlist-cards")
     }
   }
 

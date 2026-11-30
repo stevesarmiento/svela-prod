@@ -13,6 +13,8 @@ struct TokenIndicatorsSection: View {
   @State private var scrub = IndicatorScrubStore()
   @State private var explainScrub = IndicatorScrubStore()
   @State private var explain: ExplainTarget?
+  /// How many of the four cards have been built (see `onAppearAfterTransition` below).
+  @State private var mounted = 0
 
   private enum ExplainTarget: String, Identifiable { case marketVision, bollinger, bbwp, rsi; var id: String { rawValue } }
 
@@ -20,17 +22,28 @@ struct TokenIndicatorsSection: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      Text("Technical Indicators").font(.title2.weight(.semibold))
       if let b = store.indicators, let charts = store.indicatorCharts {
-        momentumCard(b, charts)
-        bollingerCard(b, charts)
-        volatilityCard(b, charts)
-        divergencesCard(b, charts)
+        if mounted >= 1 { momentumCard(b, charts) } else { loadingCard }
+        if mounted >= 2 { bollingerCard(b, charts) } else { loadingCard }
+        if mounted >= 3 { volatilityCard(b, charts) } else { loadingCard }
+        if mounted >= 4 { divergencesCard(b, charts) } else { loadingCard }
       } else {
         ForEach(0..<4, id: \.self) { _ in loadingCard }
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+    // Four charts of marks are the page's heaviest layout and sit mostly below the fold. Building
+    // them inside the open animation drops its frames, so they wait for it to settle and then
+    // arrive one per beat, top first.
+    .onAppearAfterTransition {
+      guard mounted == 0 else { return }
+      Task { @MainActor in
+        for count in 1...4 {
+          mounted = count
+          try? await Task.sleep(for: .milliseconds(40))
+        }
+      }
+    }
     .onChange(of: explain) { _, _ in explainScrub.set(nil) }
     // The explanation is a page over the token page: it zooms out of the card's Explain button
     // and collapses back into it on pull or close.

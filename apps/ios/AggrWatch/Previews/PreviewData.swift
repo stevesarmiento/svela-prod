@@ -53,9 +53,9 @@ enum PreviewData {
                            session: URLSession(configuration: configuration))
     let env = AppEnvironment(config: AppConfig(convexURL: "https://preview.invalid", clerkPublishableKey: "", apiBaseURL: URL(string: "https://preview.invalid")!),
                              convex: convex, clerkSession: ClerkSessionStore(previewUser: signedIn ? user : nil), apiClient: client)
-    env.router.tab = tab
+    env.router.tab = env.router.scope.resolved(tab)
     let progressive = ProcessInfo.processInfo.arguments.contains("--preview-progressive-charts")
-    if progressive || ProcessInfo.processInfo.arguments.contains("--preview-delayed-charts") { env.router.tab = .watchlists }
+    if progressive || ProcessInfo.processInfo.arguments.contains("--preview-delayed-charts") { env.router.tab = env.router.scope.resolved(.watchlists) }
     if state == .populated { env.watchlistData.seedPreview(loadCharts: !progressive) }
     return env
   }

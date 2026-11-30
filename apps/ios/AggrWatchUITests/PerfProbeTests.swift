@@ -5,7 +5,7 @@ final class PerfProbeTests: XCTestCase {
   @MainActor func testCompareLoadsAndScrubsWithManyWatchlists() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "--preview-large-watchlists", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "--preview-large-watchlists", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Compare"].tap()
     let chart = app.descendants(matching: .any)["watchlists-comparison-chart"].firstMatch
@@ -24,7 +24,7 @@ final class PerfProbeTests: XCTestCase {
   @MainActor func testWatchlistGridAndDetailDragWithManyTokens() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "--preview-large-watchlists", "--preview-large-token-list", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "--preview-large-watchlists", "--preview-large-token-list", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     let first = app.buttons["watchlist-card-preview-core"]

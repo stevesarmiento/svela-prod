@@ -177,10 +177,13 @@ struct PagePresenter: UIViewControllerRepresentable {
 
     private func present(_ token: TokenPresentation, from presenter: UIViewController) {
       let content = TokenPresentationView(token: token, close: { [weak self] in self?.closeToken() })
+      Perf.mark("present-token-begin")
       let page = makePage(content, presenter: presenter, sourceID: token.sourceID, rowCornerRadius: Theme.Radius.md)
+      Perf.mark("present-token-page-built")
       tokenPage = page
       displayedToken = token
-      presenter.present(page, animated: true) { [weak self] in self?.synchronize() }
+      presenter.present(page, animated: true) { [weak self] in Perf.mark("present-token-transition-done"); self?.synchronize() }
+      Perf.mark("present-token-call-returned")
       page.presentationController?.delegate = self
     }
 
@@ -190,7 +193,8 @@ struct PagePresenter: UIViewControllerRepresentable {
       let page = makePage(content, presenter: presenter, sourceID: analysis.sourceID, rowCornerRadius: 22)
       analysisPage = page
       displayedAnalysis = analysis
-      presenter.present(page, animated: true) { [weak self] in self?.synchronize() }
+      presenter.present(page, animated: true) { [weak self] in Perf.mark("present-analysis-transition-done"); self?.synchronize() }
+      Perf.mark("present-analysis-call-returned")
       page.presentationController?.delegate = self
     }
 
@@ -212,6 +216,7 @@ struct PagePresenter: UIViewControllerRepresentable {
     }
 
     private func finished(_ dismissed: PageController) {
+      Perf.mark("page-dismiss-finished")
       if dismissed === analysisPage {
         if parent.analysis?.id == displayedAnalysis?.id { parent.analysis = nil }
         analysisPage = nil

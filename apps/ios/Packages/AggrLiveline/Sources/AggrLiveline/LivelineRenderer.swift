@@ -269,6 +269,7 @@ final class LivelineRenderer {
         }
         ctx.restoreGState()
       }
+      if drawsSeries, !input.candles.isEmpty { drawCandles(ctx, layout: layout, engine: engine, reveal: reveal) }
       if let p = engine.splines[input.primaryID]?.points.last, input.series.first(where: { $0.id == input.primaryID })?.visible == true {
         if cfg.currentPriceGuide {
           line(ctx, from: CGPoint(x: plot.minX, y: layout.toY(p.value)), to: CGPoint(x: plot.maxX, y: layout.toY(p.value)),
@@ -758,6 +759,37 @@ final class LivelineRenderer {
     if dist < Self.crosshairFadeMinPX { return 0 }
     if dist >= fadeStart { return 1 }
     return Double((dist - Self.crosshairFadeMinPX) / (fadeStart - Self.crosshairFadeMinPX))
+  }
+
+  // MARK: Candles
+
+  /// Wick and body per bar; bars right of the finger dim like the lines do while scrubbing.
+  private func drawCandles(_ ctx: CGContext, layout: LivelineLayout, engine: LivelineEngine, reveal: Double) {
+    guard let input = engine.input else { return }
+    let cfg = engine.configuration
+    let visible = input.candles.filter { layout.x.contains($0.time) && $0.high.isFinite && $0.low.isFinite }
+    guard !visible.isEmpty else { return }
+    let spacing = visible.count >= 2
+      ? abs(layout.toX(visible[1].time) - layout.toX(visible[0].time)) : layout.plot.width / 20
+    let body = max(1, min(10, spacing * 0.62))
+    let scrubX = cfg.scrub && engine.scrubAmount > 0.01 ? engine.inspectionTime.map { layout.toX($0) } : nil
+    ctx.saveGState()
+    ctx.setLineCap(.butt)
+    ctx.setLineWidth(1)
+    for candle in visible {
+      let x = layout.toX(candle.time)
+      let color = cgColor(candle.close >= candle.open ? cfg.candleUp : cfg.candleDown)
+      var alpha = reveal
+      if let scrubX, x > scrubX { alpha *= 1 - engine.scrubAmount * 0.6 }
+      ctx.setAlpha(alpha)
+      ctx.setStrokeColor(color); ctx.setFillColor(color)
+      ctx.move(to: CGPoint(x: x, y: layout.toY(candle.high)))
+      ctx.addLine(to: CGPoint(x: x, y: layout.toY(candle.low)))
+      ctx.strokePath()
+      let top = layout.toY(max(candle.open, candle.close)), bottom = layout.toY(min(candle.open, candle.close))
+      ctx.fill(CGRect(x: x - body / 2, y: top, width: body, height: max(1, bottom - top)))
+    }
+    ctx.restoreGState()
   }
 
   // MARK: Crosshair

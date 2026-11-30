@@ -4,6 +4,24 @@ import SwiftUI
 import UIKit
 
 /// The data adapter is isolated from the scrub readout, so inspection doesn't rebuild overlay arrays.
+/// How the token page draws its price history.
+enum PriceChartStyle: String, CaseIterable, Identifiable {
+  case line, candles
+  var id: String { rawValue }
+  var title: String {
+    switch self {
+    case .line: "Line"
+    case .candles: "Candles"
+    }
+  }
+  var systemImage: String {
+    switch self {
+    case .line: "chart.xyaxis.line"
+    case .candles: "chart.bar.xaxis"
+    }
+  }
+}
+
 struct AggrPriceChart: View, Equatable {
   let coinId: String
   let data: ParsedChartData
@@ -20,6 +38,8 @@ struct AggrPriceChart: View, Equatable {
   var simplified = false
   /// Line color for the simplified (token page) presentation, derived from the token logo.
   var lineColor: LivelineColor = .white
+  /// Line or candlesticks, for the simplified presentation.
+  var style: PriceChartStyle = .line
   let onSelection: (LivelineSelection?) -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   /// Unobserved memo of the base input; a realtime tick only swaps the observation.
@@ -30,14 +50,16 @@ struct AggrPriceChart: View, Equatable {
       && a.scale == b.scale && a.liveObservation == b.liveObservation && a.showPrice == b.showPrice
       && a.showMarketCap == b.showMarketCap && a.isLoading == b.isLoading && a.isWarmingUp == b.isWarmingUp
       && a.hasObservedHistory == b.hasObservedHistory && a.isActive == b.isActive && a.simplified == b.simplified
-      && a.lineColor == b.lineColor
+      && a.lineColor == b.lineColor && a.style == b.style
   }
   var body: some View {
     let input = preparation.input(coinId: coinId, data: data, hull: hull, projection: projection,
                                   scale: scale, liveObservation: liveObservation, showPrice: showPrice,
                                   showMarketCap: showMarketCap, isLoading: isLoading, hasObservedHistory: hasObservedHistory,
-                                  simplified: simplified, lineColor: lineColor)
+                                  simplified: simplified, lineColor: lineColor, style: style)
     var config = LivelineConfiguration()
+    config.candleUp = Self.candleUpColor
+    config.candleDown = Self.candleDownColor
     config.highlight = scale == .max || scale == .y2 ? .quarter : .month
     config.pulse = liveObservation != nil
     config.emptyText = isWarmingUp ? "Warming up chart data…" : "No chart data"
@@ -91,17 +113,29 @@ struct AggrPriceChart: View, Equatable {
     return result
   }
 
+  /// 15 minutes for a day, 2 hours for a week, a day for the 90-day month, 4 days for a year.
+  private static func candleBucketSeconds(_ scale: TimeScale) -> Int {
+    switch scale {
+    case .d1: 15 * 60
+    case .d7: 2 * 3600
+    case .d30: 24 * 3600
+    case .max, .y2: 4 * 24 * 3600
+    }
+  }
+
   private static func color(_ value: String) -> LivelineColor { Color(oklch: value).livelineColor }
   private static let marketCapColor = color("oklch(0.85 0.16 95 / 0.5)")
   private static let mhullColor = color(OklchColor.withAlpha(ChartColors.pastel[0], 0.7))
   private static let shullColor = color(OklchColor.withAlpha(ChartColors.pastel[0], 0.45))
   private static let bullColor = color(OklchColor.withAlpha(ChartColors.candleUp, 0.55))
   private static let bearColor = color(OklchColor.withAlpha(ChartColors.candleDown, 0.55))
+  private static let candleUpColor = color(ChartColors.candleUp)
+  private static let candleDownColor = color(ChartColors.candleDown)
 
   static func input(coinId: String, data: ParsedChartData, hull: HullSuite.Result, projection: PriceProjection.Result?,
                     scale: TimeScale, liveObservation: LivelineObservation?, showPrice: Bool, showMarketCap: Bool,
                     isLoading: Bool, hasObservedHistory: Bool, simplified: Bool = false,
-                    lineColor: LivelineColor = .white) -> LivelineInput {
+                    lineColor: LivelineColor = .white, style: PriceChartStyle = .line) -> LivelineInput {
     func points(_ input: [TimePoint]) -> [LivelinePoint] { input.map { .init(time: Double($0.epochSeconds), value: $0.value) } }
     if simplified {
       let history = TokenPriceWindow(history: data.line, scale: scale)
@@ -118,15 +152,24 @@ struct AggrPriceChart: View, Equatable {
         if series[index].id == "price" {
           series[index].points = line
           series[index].color = lineColor
-          series[index].width = 3.25
+          series[index].width = 1.5
+          // Candles replace the line on screen; the series stays for the range, scrub and badge.
+          series[index].opacity = style == .candles ? 0 : 1
         } else {
           series[index].points = hasObservedHistory ? clipped(series[index].points, to: start...max(start, end)) : []
         }
       }
+      // Around a hundred candles per range: the line's own cadence (five-minute bars for a day)
+      // would leave each body thinner than a point.
+      let candles: [LivelineCandle] = style == .candles && hasObservedHistory
+        ? ChartSeries.bucketizeOHLCV(data.ohlc, bucketSeconds: candleBucketSeconds(scale))
+            .filter { Double($0.time) >= start && Double($0.time) <= end }
+            .map { .init(time: Double($0.time), open: $0.open, high: $0.high, low: $0.low, close: $0.close) }
+        : []
       return .init(id: "\(coinId)|\(scale.rawValue)|simple", series: series,
                    viewport: .historical(start...max(start + 60, end)),
                    observation: hasObservedHistory ? liveObservation : nil,
-                   state: hasObservedHistory ? .ready : isLoading ? .loading : .empty)
+                   state: hasObservedHistory ? .ready : isLoading ? .loading : .empty, candles: candles)
     }
     let closes = Dictionary(data.ohlc.map { ($0.time, $0.close) }, uniquingKeysWith: { a, _ in a })
     let shared = data.marketCap.first { $0.value > 0 && (closes[$0.epochSeconds] ?? 0) > 0 }
@@ -171,6 +214,7 @@ struct AggrPriceChart: View, Equatable {
     let hasObservedHistory: Bool
     let simplified: Bool
     let lineColor: LivelineColor
+    let style: PriceChartStyle
   }
   private var key: Key?
   private var prepared: LivelineInput?
@@ -180,15 +224,16 @@ struct AggrPriceChart: View, Equatable {
 
   func input(coinId: String, data: ParsedChartData, hull: HullSuite.Result, projection: PriceProjection.Result?,
              scale: TimeScale, liveObservation: LivelineObservation?, showPrice: Bool, showMarketCap: Bool,
-             isLoading: Bool, hasObservedHistory: Bool, simplified: Bool, lineColor: LivelineColor) -> LivelineInput {
+             isLoading: Bool, hasObservedHistory: Bool, simplified: Bool, lineColor: LivelineColor,
+             style: PriceChartStyle = .line) -> LivelineInput {
     let next = Key(coinId: coinId, data: data, hull: hull, projection: projection, scale: scale, showPrice: showPrice,
                    showMarketCap: showMarketCap, isLoading: isLoading, hasObservedHistory: hasObservedHistory,
-                   simplified: simplified, lineColor: lineColor)
+                   simplified: simplified, lineColor: lineColor, style: style)
     if prepared == nil || key != next {
       prepared = AggrPriceChart.input(coinId: coinId, data: data, hull: hull, projection: projection, scale: scale,
                                       liveObservation: nil, showPrice: showPrice, showMarketCap: showMarketCap,
                                       isLoading: isLoading, hasObservedHistory: hasObservedHistory,
-                                      simplified: simplified, lineColor: lineColor)
+                                      simplified: simplified, lineColor: lineColor, style: style)
       key = next
       #if DEBUG
       preparationCount += 1

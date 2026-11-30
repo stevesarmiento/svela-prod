@@ -62,6 +62,22 @@ final class OverviewStore {
     self.repo = repo; self.watchlistData = watchlistData; self.market = market; self.cache = cache
   }
 
+  /// Live prices, when the screen is streaming them. Views that read the totals below then
+  /// re-render on the ticks of the coins those totals cover.
+  @ObservationIgnored var realtime: RealtimePriceCoordinator?
+
+  /// The coin's ticking price, else its quote price.
+  private func currentPrice(_ coinId: String) -> Double? {
+    realtime?.livePrice(coinId) ?? watchlistData.quote(coinId)?.currentPrice
+  }
+
+  /// The coin's 24h change, carried forward to its ticking price.
+  private func change24h(_ coinId: String) -> Double? {
+    guard let quote = watchlistData.quote(coinId) else { return nil }
+    guard let realtime else { return quote.priceChangePercentage24h }
+    return realtime.liveReadout(coinId: coinId, snapshotPriceUsd: quote.currentPrice, snapshotChangePct: quote.priceChangePercentage24h).changePct
+  }
+
   // MARK: Derived (mirrors the hooks' useMemos)
 
   var groupsBreakdown: [OverviewHoldingsGroup] { breakdown ?? bootstrap?.holdingsBreakdown ?? [] }
@@ -90,7 +106,7 @@ final class OverviewStore {
   }
   var totalValueUsd: Double? {
     guard hasLoaded, pricedPositionCount == positions.count else { return nil }
-    return positions.reduce(0) { $0 + $1.holdings * (watchlistData.quote($1.coinId)?.currentPrice ?? 0) }
+    return positions.reduce(0) { $0 + $1.holdings * (currentPrice($1.coinId) ?? 0) }
   }
   var coverageNote: String? {
     guard hasLoaded, pricedPositionCount != positions.count else { return nil }
@@ -100,23 +116,27 @@ final class OverviewStore {
   var watchlistCoinIds: [String] { Array(Set(positions.map(\.coinId) + watchlistData.bootstrap.allCoinIds)) }
 
   var breadth: BreadthStats? {
-    let pcts = watchlistCoinIds.compactMap { watchlistData.quote($0)?.priceChangePercentage24h }.filter { $0.isFinite }
+    let pcts = watchlistCoinIds.compactMap { change24h($0) }.filter { $0.isFinite }
     return BreadthStats.compute(pcts) ?? bootstrap?.movers24h?.breadth
   }
 
   struct BreadthGroupRow: Identifiable { var id: String; var name: String; var slug: String; var color: String; var changePct: Double; var coinCount: Int }
 
   var breadthGroups: [BreadthGroupRow] {
-    var rows: [BreadthGroupRow] = []
+    var rows: [(BreadthGroupRow, Double)] = []
     for g in watchlistData.groups {
-      var seen = Set<String>(); var sum = 0.0; var n = 0
+      var seen = Set<String>(); var sum = 0.0; var snapshotSum = 0.0; var n = 0
       for item in watchlistData.items(in: g) where !seen.contains(item.coinId) {
         seen.insert(item.coinId)
-        if let pct = watchlistData.quote(item.coinId)?.priceChangePercentage24h, pct.isFinite { sum += pct; n += 1 }
+        guard let snapshot = watchlistData.quote(item.coinId)?.priceChangePercentage24h, snapshot.isFinite else { continue }
+        sum += change24h(item.coinId) ?? snapshot; snapshotSum += snapshot; n += 1
       }
-      if n > 0 { rows.append(BreadthGroupRow(id: g.id, name: g.name, slug: g.slug, color: g.color ?? "default", changePct: sum / Double(n), coinCount: n)) }
+      if n > 0 {
+        rows.append((BreadthGroupRow(id: g.id, name: g.name, slug: g.slug, color: g.color ?? "default", changePct: sum / Double(n), coinCount: n), snapshotSum / Double(n)))
+      }
     }
-    return rows.sorted { $0.changePct > $1.changePct }
+    // Ordered by the quote snapshot so rows hold still between quote refreshes; the percentages tick.
+    return rows.sorted { $0.1 > $1.1 }.map(\.0)
   }
 
   // MARK: Series-derived (rebuilt when `valueSeries` / `marketSeries` / positions change)

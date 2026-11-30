@@ -17,10 +17,11 @@ struct CoinSearchView: View {
   @State private var results: [CoinQuote] = []
   @State private var topCoins: [CoinQuote] = []
   @State private var isLoading = false
+  /// The add sheet opens straight into typing.
+  @FocusState private var searchFocused: Bool
   @State private var error: String?
   @State private var targetGroupId: String?
   @State private var pendingIds: Set<String> = []
-  @State private var analysisSheet: AnalysisPresentation?
   /// Bumped whenever the visible ids can change; `onChange` keys on it instead of mapping the
   /// visible coins to an array of ids on every body.
   @State private var visibleRevision = 0
@@ -38,35 +39,16 @@ struct CoinSearchView: View {
     // One pass over the target's items per body, not one scan per row.
     let targetCoinIds: Set<String> = target.map { Set(data.coinIds(in: $0)) } ?? []
     List {
-      if mode == .addToWatchlist || !data.groups.isEmpty {
-        Section {
-          Menu {
-            ForEach(data.groups) { g in
-              Button { targetGroupId = g.id } label: {
-                Label { Text("\(g.name) · \(data.coinIds(in: g).count) tokens") } icon: { WatchlistGroupIconView(icon: g.icon, size: 16) }
-              }
-            }
-          } label: {
-            HStack {
-              Text("Add to").foregroundStyle(.secondary)
-              WatchlistGroupIconView(icon: target?.icon, size: 14)
-              Text(target?.name ?? "—").fontWeight(.semibold)
-              Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundStyle(.secondary)
-            }
-          }
-        }
-        .listRowBackground(Color.black)
-        .listRowSeparator(.hidden)
-      }
-
-      if debounced.isEmpty {
-        Section(mode == .navigate ? "Popular tokens" : "Top tokens") {
+      // Just the tokens: no section titles over the list.
+      Section {
+        if debounced.isEmpty {
           ForEach(topCoins) { coin in row(coin, target: target, targetCoinIds: targetCoinIds) }
-        }
-      } else {
-        Section(isLoading && results.isEmpty ? "Searching…" : "Results (\(results.count))") {
-          if results.isEmpty && !isLoading {
-            Text("No tokens match \"\(debounced)\"").foregroundStyle(.secondary)
+        } else {
+          if results.isEmpty {
+            Text(isLoading ? "Searching…" : "No tokens match \"\(debounced)\"")
+              .foregroundStyle(.secondary)
+              .listRowBackground(Color.black)
+              .listRowSeparator(.hidden)
           }
           ForEach(results) { coin in row(coin, target: target, targetCoinIds: targetCoinIds) }
         }
@@ -76,44 +58,61 @@ struct CoinSearchView: View {
     .listStyle(.plain)
     .scrollContentBackground(.hidden)
     .background(Theme.background)
+    // The sheet's only close control is the search field's cancel button: cancelling the search
+    // closes the sheet. (Must sit inside `.searchable` to see its state.)
+    .background { if mode == .addToWatchlist { SearchCancelProbe { dismiss() } } }
     .overlay { if mode == .addToWatchlist { ToastOverlay() } }
     .scrollDismissesKeyboard(.interactively)
-    .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search tokens")
+    // The Search tab's field is hoisted into the tab bar by the system. The add sheet has no tab
+    // bar, so it asks for the same native field at the bottom of its toolbar instead of the
+    // older drawer under the navigation bar.
+    .searchable(text: $query, placement: mode == .addToWatchlist ? .toolbar : .navigationBarDrawer(displayMode: .always),
+                prompt: "Search tokens")
+    .searchFocused($searchFocused)
+    // Typing must not hide the sheet's toolbar: the target picker and the close button stay put.
+    .searchPresentationToolbarBehavior(.avoidHidingContent)
     .textInputAutocapitalization(.never)
     .autocorrectionDisabled()
     .navigationTitle("")
     .navigationBarTitleDisplayMode(.inline)
+    // Tab and sheet share one header: "Search" leading, the watchlist the stars go into trailing.
     .modifier(SelectionNavigationModifier(
       tab: mode == .navigate ? .search : env.router.tab,
       owner: selectionOwner,
-      title: mode == .navigate ? "Search" : "Add token"
+      title: "Search"
     ))
     .toolbar {
+      // The target is fixed while a selection is open (it decides Add vs Remove), and "Select
+      // all" takes its place; both there would collapse into an overflow menu.
+      if !data.groups.isEmpty && !env.selection.isActive {
+        ToolbarItem(placement: .topBarTrailing) { targetMenu(target: target) }
+      }
       if mode == .addToWatchlist {
-        ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+        DefaultToolbarItem(kind: .search, placement: .bottomBar)
       }
     }
-    .onAppear { registerSelection() }
-    .onChange(of: visibleRevision) { _, _ in registerSelection() }
+    .task {
+      guard mode == .addToWatchlist else { return }
+      // After the sheet settles, so the keyboard rises with it rather than racing it.
+      try? await Task.sleep(for: .milliseconds(350))
+      searchFocused = true
+    }
+    .onAppear { registerSelection(target: target) }
+    .onChange(of: visibleRevision) { _, _ in registerSelection(target: target) }
     .onChange(of: target?.id) { _, _ in
       env.selection.release(owner: selectionOwner)
-      registerSelection()
+      registerSelection(target: target)
     }
     .onChange(of: env.router.tab) { _, tab in
-      if mode == .navigate && tab == .search { registerSelection() }
+      if mode == .navigate && tab == .search { registerSelection(target: target) }
     }
     .onChange(of: env.router.sheet) { _, sheet in
-      if mode == .navigate && sheet == nil { registerSelection() }
+      if mode == .navigate && sheet == nil { registerSelection(target: target) }
     }
     .onChange(of: env.selection.isActive) { _, active in
-      if active && env.selection.ownerId == selectionOwner { dismissSearchKeyboard() }
+      if active && env.selection.ownerId == selectionOwner { searchFocused = false }
     }
     .onDisappear { env.selection.release(owner: selectionOwner) }
-    .sheet(item: $analysisSheet) { presentation in
-      // The add sheet is itself a sheet, so the page rides inside one here.
-      AnalysisPageView(presentation: presentation, close: { analysisSheet = nil })
-        .presentationDetents([.large])
-    }
     .task { await loadTop() }
     .task(id: query) {
       // 250ms debounce like the screener search; the debounced value is the query key.
@@ -124,6 +123,29 @@ struct CoinSearchView: View {
       debounced = trimmed
       await search(debounced)
     }
+  }
+
+  /// Which watchlist the star adds to: the watchlist's icon and name; the menu lists the others
+  /// the same way.
+  private func targetMenu(target: WatchlistGroup?) -> some View {
+    Menu {
+      ForEach(env.watchlistData.groups) { g in
+        Button { targetGroupId = g.id } label: {
+          Label { Text(g.name) } icon: { WatchlistGroupIconView(icon: g.icon, size: 16) }
+        }
+      }
+    } label: {
+      HStack(spacing: 6) {
+        // Small beside the name: it identifies the watchlist, the name carries the control.
+        WatchlistGroupIconView(icon: target?.icon, size: 12)
+          .imageScale(.small)
+        Text(target?.name ?? "Choose watchlist").fontWeight(.semibold).lineLimit(1)
+      }
+      .fixedSize()
+      .padding(.horizontal, 6)
+    }
+    .accessibilityLabel("Add to \(target?.name ?? "watchlist")")
+    .accessibilityHint("Choose the watchlist to add tokens to")
   }
 
   @ViewBuilder
@@ -145,27 +167,36 @@ struct CoinSearchView: View {
         }
       } label: {
         HStack(spacing: 12) {
+          // A token already in the watchlist wears the star badge the swipe puts on it.
           TokenLogo(symbol: coin.symbol, imageURL: coin.image, size: 34)
             .overlay(Circle().strokeBorder(.white.opacity(0.12), lineWidth: 1))
-          VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-              Text(coin.symbol.uppercased()).font(.subheadline.weight(.semibold))
-              if let r = coin.marketCapRank, r > 0 { Text("#\(r)").font(.caption).foregroundStyle(.secondary) }
-              if inTarget {
-                Image(systemName: "bookmark.fill").font(.caption2).foregroundStyle(Color.accentColor)
-              }
+            .tokenFavoriteFeedback(logoSize: 34, isFavorite: inTarget, showsBadgeWhenFavorite: true)
+          // Same layout as the watchlist rows: name and symbol on one line, the USD move under
+          // them, and the price over its percent on the trailing side.
+          VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+              Text(LogoOverrides.cleanTokenName(coin.name))
+                .font(.subheadline.weight(.semibold)).lineLimit(1)
+              Text(coin.symbol.uppercased())
+                .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                .fixedSize()
             }
-            Text(LogoOverrides.cleanTokenName(coin.name)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            Text(coin.usdMove24h.map { UsdFormat.signedPrice($0) } ?? "—")
+              .font(.footnote.monospacedDigit())
+              .foregroundStyle(Color.change(coin.usdMove24h))
+              .lineLimit(1)
           }
-          Spacer()
+          Spacer(minLength: 8)
           VStack(alignment: .trailing, spacing: 3) {
             UsdText(value: coin.currentPrice, font: .subheadline.weight(.medium))
-            MoveWithBadge(usdMove: coin.usdMove24h, pct: coin.priceChangePercentage24h, animated: false)
+            PercentBadge(pct: coin.priceChangePercentage24h, compact: true, animated: false)
           }
+          .fixedSize(horizontal: true, vertical: false)
         }
         .contentShape(.rect)
       }
-      .buttonStyle(.plain)
+      .buttonStyle(TokenRowButtonStyle())
+      .accessibilityValue(inTarget ? "In watchlist" : "")
       .accessibilityIdentifier("search-token-\(coin.id)")
     }
     .disabled(pendingIds.contains(coin.id))
@@ -175,18 +206,32 @@ struct CoinSearchView: View {
     .listRowSeparator(.hidden)
   }
 
-  private func registerSelection() {
+  /// A selection here is starred, not analysed: the bar offers Add (the missing ones) or Remove
+  /// (when every selected token is already in the target watchlist).
+  private func registerSelection(target: WatchlistGroup?) {
     guard mode == .addToWatchlist || (env.router.tab == .search && env.router.searchPath.isEmpty) else { return }
     // The add sheet owns its selection while covering the tab beneath it.
     guard mode == .addToWatchlist || env.router.sheet == nil else { return }
-    env.selection.register(owner: selectionOwner, selectableIds: visibleCoins.map(\.id), onRemove: nil, onAnalyze: { ids in
-      if mode == .addToWatchlist { analysisSheet = AnalysisPresentation(coinIds: ids, sourceID: nil) }
-      else { env.router.openAnalysis(ids, sourceID: "selection-analyze") }
-    })
-  }
-
-  private func dismissSearchKeyboard() {
-    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    let data = env.watchlistData
+    let action: SelectionStore.WatchlistAction? = target.map { group in
+      SelectionStore.WatchlistAction(
+        watchlistName: group.name,
+        kind: { ids in
+          let present = Set(data.coinIds(in: group))
+          return ids.allSatisfy { present.contains($0) } ? .remove : .add
+        },
+        perform: { ids, kind in
+          switch kind {
+          case .add:
+            let present = Set(data.coinIds(in: group))
+            for id in ids where !present.contains(id) { try await data.add(coinId: id, to: group.id) }
+          case .remove:
+            _ = try await data.removeBulk(coinIds: ids, from: group.id)
+          }
+        })
+    }
+    env.selection.register(owner: selectionOwner, selectableIds: visibleCoins.map(\.id), onRemove: nil, onAnalyze: nil,
+                           watchlistAction: action)
   }
 
   private func toggle(_ coin: CoinQuote, target: WatchlistGroup?, currentlyIn: Bool) async {
@@ -264,3 +309,17 @@ struct CoinSearchView: View {
   PreviewHost { _ in CoinSearchView(mode: .addToWatchlist, initialTargetGroupId: PreviewFixtures.group.id) }
 }
 #endif
+
+/// Reports the search being cancelled (its cancel button, which ends the search): the one way a
+/// sheet built around searching is closed.
+private struct SearchCancelProbe: View {
+  let onCancel: () -> Void
+  @Environment(\.isSearching) private var isSearching
+
+  var body: some View {
+    Color.clear
+      .onChange(of: isSearching) { was, now in
+        if was && !now { onCancel() }
+      }
+  }
+}

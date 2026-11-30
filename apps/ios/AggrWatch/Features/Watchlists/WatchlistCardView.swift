@@ -80,7 +80,7 @@ struct WatchlistCardView: View {
           } else if let change = aggregateChange {
             HStack(spacing: 2) {
               if change.isEstimate { Text("≈").foregroundStyle(.white.opacity(0.5)) }
-              Text(UsdFormat.signedPercent(change.value))
+              LiveCardChange(coins: coins, change: change.value)
             }
             .font(.number(.caption, weight: .semibold))
             .foregroundStyle(palette.accentText)
@@ -119,6 +119,21 @@ struct WatchlistCardView: View {
     }
     .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
     .padding(12)
+  }
+}
+
+/// The card's 1D return with live prices folded in. Its own view so a tick re-renders this
+/// text, not the card (glass, sparkline, avatars).
+private struct LiveCardChange: View {
+  let coins: [CoinQuote]
+  let change: Double
+  @Environment(AppEnvironment.self) private var env: AppEnvironment?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    let live = LiveAggregate.adjusted(change, quotes: coins, realtime: env?.realtime) ?? change
+    Text(UsdFormat.signedPercent(live))
+      .animation(Motion.animation(Motion.numeric, reduceMotion: reduceMotion), value: live)
   }
 }
 

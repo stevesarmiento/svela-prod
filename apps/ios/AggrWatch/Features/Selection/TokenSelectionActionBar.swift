@@ -6,9 +6,13 @@ struct TokenSelectionActionBar: View {
     var canRemove = true
     var isBusy = false
     let canAnalyze: Bool
+    /// Search lists star instead of analysing: the first segment adds the selection to the
+    /// target watchlist, or removes it when every selected token is already there.
+    var watchlist: SelectionStore.WatchlistAction.Kind? = nil
     let onCancel: () -> Void
     let onRemove: () -> Void
     let onAnalyze: () -> Void
+    var onWatchlist: () -> Void = {}
 
     @ScaledMetric(relativeTo: .footnote) private var segmentHeight: CGFloat = 72
     @ScaledMetric(relativeTo: .title2) private var iconSize: CGFloat = 24
@@ -16,14 +20,26 @@ struct TokenSelectionActionBar: View {
     var body: some View {
         GlassEffectContainer(spacing: 6) {
             HStack(spacing: 6) {
-                segment("Analyze", icon: Image("ActionAnalyze"), tint: .accentColor, accessibilityLabel: "Analyze selected") {
-                    onAnalyze()
+                if let watchlist {
+                    switch watchlist {
+                    case .add:
+                        segment("Add", icon: TokenFavoriteAction.star.image, tint: TokenFavoriteAction.star.color,
+                                accessibilityLabel: "Add selected to watchlist") { onWatchlist() }
+                    case .remove:
+                        segment("Remove", icon: TokenFavoriteAction.unstar.image, tint: .red,
+                                accessibilityLabel: "Remove selected from watchlist") { onWatchlist() }
+                    }
+                } else {
+                    segment("Analyze", icon: Image("ActionAnalyze"), tint: .accentColor, accessibilityLabel: "Analyze selected") {
+                        onAnalyze()
+                    }
+                        .tokenTransitionSource("selection-analyze", cornerRadius: Theme.Radius.lg)
+                        .disabled(!canAnalyze)
+                        .opacity(canAnalyze ? 1 : 0.4)
                 }
-                    .tokenTransitionSource("selection-analyze", cornerRadius: Theme.Radius.lg)
-                    .disabled(!canAnalyze)
-                    .opacity(canAnalyze ? 1 : 0.4)
                 if canRemove {
-                    segment("Remove", icon: Image(systemName: "trash"), tint: .red, accessibilityLabel: "Remove selected") {
+                    // Removing from a watchlist is unstarring, so it wears the slashed star, not a bin.
+                    segment("Remove", icon: TokenFavoriteAction.unstar.image, tint: .red, accessibilityLabel: "Remove selected") {
                         onRemove()
                     }
                 }

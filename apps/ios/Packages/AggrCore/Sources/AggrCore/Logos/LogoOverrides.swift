@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Port of `apps/app/src/lib/logo-overrides.ts`. Static assets live at `/logos/...` on the web origin;
 /// the iOS app resolves them against `webOrigin` (defaults to https://aggr.watch).
@@ -81,9 +82,23 @@ public enum LogoOverrides {
     return url
   }
 
-  /// `cleanTokenName`.
+  /// `cleanTokenName`. Memoised: list rows call this from their bodies, and nine regular
+  /// expressions per row per scroll frame is most of what a plain name costs to show.
   public static func cleanTokenName(_ name: String?) -> String {
-    guard var s = name, !s.isEmpty else { return "Unknown" }
+    guard let name, !name.isEmpty else { return "Unknown" }
+    if let cached = cleanedNames.withLock({ $0[name] }) { return cached }
+    let cleaned = computeCleanTokenName(name)
+    cleanedNames.withLock { cache in
+      if cache.count > 4096 { cache.removeAll(keepingCapacity: true) }
+      cache[name] = cleaned
+    }
+    return cleaned
+  }
+
+  private static let cleanedNames = OSAllocatedUnfairLock<[String: String]>(initialState: [:])
+
+  private static func computeCleanTokenName(_ name: String) -> String {
+    var s = name
     func replace(_ pattern: String, _ with: String) {
       s = s.replacingOccurrences(of: pattern, with: with, options: [.regularExpression, .caseInsensitive])
     }

@@ -649,7 +649,8 @@ private actor OverviewRequestGate {
   await env.clerkSession.signInWithGoogle()
   #expect(env.clerkSession.lastError != nil)
   #expect(env.clerkSession.user?.id == "preview-user")
-  env.realtime.subscribe(coingeckoId: "bitcoin", symbol: "BTC")
+  env.realtime.subscribe(coingeckoId: "bitcoin", symbol: "BTC", referencePriceUsd: 67_000)
+  env.realtime.setLiveRows([.init(coinId: "bitcoin", symbol: "BTC", referencePriceUsd: 67_000)], scope: "test")
   #expect(env.realtime.status("bitcoin") == .disabled)
   #expect(env.realtime.spot("bitcoin") == nil)
 }
@@ -799,4 +800,18 @@ private actor OverviewRequestGate {
   let monthEntry: MarketChartResponse? = await cache.peek(WatchlistDataStore.chartKey("bitcoin", days: "30"), policy: .aggregateChart)
   #expect(monthEntry == nil, "served from the 90-day entry without a request")
   _ = store
+}
+
+@MainActor
+struct WatchlistSnapshotTests {
+  @Test func roundTripsBootstrapAndQuotesPerUser() throws {
+    let userId = "snapshot-test-\(UUID().uuidString)"
+    let snapshot = WatchlistSnapshot(userId: userId, bootstrap: PreviewFixtures.bootstrap,
+                                     quotes: Dictionary(uniqueKeysWithValues: PreviewFixtures.quotes.map { ($0.id, $0) }))
+    snapshot.save()
+    defer { if let url = WatchlistSnapshot.url(userId: userId) { try? FileManager.default.removeItem(at: url) } }
+    #expect(WatchlistSnapshot.load(userId: userId) == snapshot)
+    #expect(WatchlistSnapshot.load(userId: userId + "-other") == nil)
+    #expect(WatchlistSnapshot.url(userId: userId)?.lastPathComponent.contains(userId) == false)
+  }
 }

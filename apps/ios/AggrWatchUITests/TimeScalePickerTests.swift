@@ -4,7 +4,7 @@ final class TimeScalePickerTests: XCTestCase {
   @MainActor func testGlassThumbDragsInBothDirectionsAndStillAcceptsTaps() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation"]
     app.launch()
 
     let picker = app.segmentedControls["chart-time-range"].firstMatch

@@ -13,7 +13,7 @@ nonisolated enum PreviewFixtures {
     CoinQuote(id: "solana", name: "Solana", symbol: "SOL", marketCapRank: 5, currentPrice: 148.60, marketCap: 68_000_000_000, totalVolume: 3_100_000_000, priceChangePercentage24h: 6.12, sparkline7d: line.map(\.value))
     ]
     if ProcessInfo.processInfo.arguments.contains("--preview-large-token-list") {
-      for index in 3..<40 {
+      for index in 3..<(ProcessInfo.processInfo.arguments.contains("--perf-200") ? 200 : 40) {
         quotes.append(CoinQuote(id: "preview-token-\(index)", name: "Preview token \(index)",
           symbol: ["BTC", "ETH", "SOL"][index % 3], currentPrice: Double(100 + index),
           priceChangePercentage24h: Double(index % 9) - 4, sparkline7d: line.map(\.value)))
@@ -91,7 +91,7 @@ nonisolated enum PreviewFixtures {
   }
   static var topRowsJSON: [[String: Any]] { quotes.map { q in
     ["coingeckoId": q.id, "name": q.name, "symbol": q.symbol, "image": "", "currentPrice": q.currentPrice!,
-     "marketCap": q.marketCap!, "marketCapRank": q.marketCapRank!, "totalVolume": q.totalVolume!,
+     "marketCap": q.marketCap ?? 1_000_000_000, "marketCapRank": q.marketCapRank ?? 50, "totalVolume": q.totalVolume ?? 5_000_000,
      "priceChangePercentage24h": q.priceChangePercentage24h!, "return7dPct": 5.2, "return30dPct": 12.4,
      "volatility7dPct": 3.1, "updatedAt": Double(now) * 1000]
   } }

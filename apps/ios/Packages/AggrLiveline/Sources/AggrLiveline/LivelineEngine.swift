@@ -116,7 +116,14 @@ public final class LivelineEngine {
     splines = historicalSplines
     endpointAppended = false
     let value = clean.observation?.value ?? historicalSplines[clean.primaryID]?.points.last?.value ?? 0
-    if !initialized || !sameToken { displayedValue = value; reveal = 0; alpha = [:] }
+    if !initialized || !sameToken {
+      displayedValue = value; alpha = [:]
+      // A chart whose history is already there when it first appears has nothing to reveal: it
+      // opens drawn. The morph is for data that arrives after a loading state, and for a token
+      // swapped in place.
+      let drawable = clean.state == .ready && (historicalSplines[clean.primaryID]?.points.count ?? 0) >= 2
+      reveal = !initialized && drawable ? 1 : 0
+    }
     else if primaryChanged { displayedValue = value }
     finishUpdate(marketTime: marketTime, newIdentity: newIdentity, sameToken: sameToken, primaryChanged: primaryChanged)
     return .data
@@ -134,7 +141,16 @@ public final class LivelineEngine {
     updateDisplayedEndpoint()
     let target = viewport(marketTime: marketTime)
     if !initialized || !sameToken { xRange = target; fromX = target; toX = target }
-    else if target != toX { fromX = xRange; toX = target; transitionStart = elapsed }
+    else if target != toX {
+      // A live tick moves the window's end by a second: far under a pixel on any range. Follow it
+      // in place; only a shift the eye can see earns the eased transition (and its repaints).
+      let span = max(target.upperBound - target.lowerBound, 1e-6)
+      let shift = abs(target.lowerBound - toX.lowerBound) + abs(target.upperBound - toX.upperBound)
+      if shift < span * Self.settleFraction {
+        if fromX == toX { fromX = target; xRange = target }
+        toX = target
+      } else { fromX = xRange; toX = target; transitionStart = elapsed }
+    }
     if !initialized || !sameToken { targetY = computeRange(); yRange = targetY }
     initialized = true
     isAnimating = true
@@ -164,6 +180,9 @@ public final class LivelineEngine {
     splines[input.primaryID] = spline
   }
 
+  /// Movement below this share of the plotted range is under a third of a point on a phone chart.
+  static let settleFraction = 1e-3
+
   @discardableResult
   public func advance(monotonicTime: Double, marketTime: Double) -> Bool {
     let dt = clock.map { min(50, max(0, (monotonicTime - $0) * 1000)) } ?? 16.67
@@ -176,7 +195,10 @@ public final class LivelineEngine {
     let gap = min(abs(value - displayedValue) / max(yRange.upperBound - yRange.lowerBound, 1e-15), 1)
     let speed = noMotion ? 1 : configuration.lerpSpeed + (1 - gap) * 0.2
     displayedValue = LivelineMath.lerp(displayedValue, value, speed: speed, milliseconds: dt)
-    if abs(value - displayedValue) < max(abs(value), 1e-10) * 1e-9 { displayedValue = value }
+    // Settle once the remaining travel is a fraction of a pixel: chasing exact equality costs
+    // dozens of full repaints per live tick for movement nobody can see.
+    let visibleSpan = max(yRange.upperBound - yRange.lowerBound, 1e-15)
+    if abs(value - displayedValue) < max(visibleSpan * Self.settleFraction, max(abs(value), 1e-10) * 1e-9) { displayedValue = value }
     updateDisplayedEndpoint()
     if case .liveWindow = input.viewport { toX = viewport(marketTime: marketTime) }
     let t = noMotion ? 1 : min(1, max(0, (elapsed - transitionStart) / 750))
@@ -210,7 +232,7 @@ public final class LivelineEngine {
     if abs(scrubAmount - scrubTarget) < 0.01 { scrubAmount = scrubTarget }
     if scrubAmount == 0 && selectedTime == nil { lastInspectionTime = nil }
     let span = max(targetY.upperBound - targetY.lowerBound, 1e-15)
-    let rangeMoving = abs(lo - targetY.lowerBound) + abs(hi - targetY.upperBound) > span * 1e-5
+    let rangeMoving = abs(lo - targetY.lowerBound) + abs(hi - targetY.upperBound) > span * Self.settleFraction
     if !rangeMoving { yRange = targetY }
     let alphaMoving = input.series.contains { abs((alpha[$0.id] ?? 1) - $0.targetOpacity) > 0.001 }
     let liveWindow: Bool = { if case .liveWindow = input.viewport { return true }; return false }()
@@ -283,6 +305,10 @@ public final class LivelineEngine {
           guard value.isFinite else { continue }
           minimum = min(minimum, value); maximum = max(maximum, value)
         }
+      }
+      for candle in input.candles where xRange.contains(candle.time) {
+        guard candle.low.isFinite, candle.high.isFinite else { continue }
+        minimum = min(minimum, candle.low); maximum = max(maximum, candle.high)
       }
       baseExtent = (minimum, maximum)
       rangeKey = key

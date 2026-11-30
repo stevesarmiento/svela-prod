@@ -34,6 +34,15 @@ public struct LivelineSeries: Sendable, Equatable {
   }
 }
 
+/// One OHLC bar, drawn as a candlestick when the input carries candles.
+public struct LivelineCandle: Sendable, Hashable {
+  public var time: Double
+  public var open: Double, high: Double, low: Double, close: Double
+  public init(time: Double, open: Double, high: Double, low: Double, close: Double) {
+    self.time = time; self.open = open; self.high = high; self.low = low; self.close = close
+  }
+}
+
 public struct LivelineObservation: Sendable, Equatable {
   public var time: Double, value: Double
   public init(time: Double, value: Double) { self.time = time; self.value = value }
@@ -59,18 +68,22 @@ public struct LivelineInput: Sendable, Equatable {
   public var band: (lower: String, upper: String)?
   public var projectionID: String?
   public var state: LivelineDataState
+  /// Candlesticks drawn over the plot, sharing the primary series' range and scrub. The primary
+  /// series stays in the input (usually at opacity 0) so inspection and the badge keep working.
+  public var candles: [LivelineCandle]
   public init(id: String, series: [LivelineSeries], primaryID: String = "price",
               viewport: LivelineViewport, observation: LivelineObservation? = nil,
               volume: [LivelinePoint] = [], band: (lower: String, upper: String)? = nil,
-              projectionID: String? = nil, state: LivelineDataState = .ready) {
+              projectionID: String? = nil, state: LivelineDataState = .ready, candles: [LivelineCandle] = []) {
     self.id = id; self.series = series; self.primaryID = primaryID; self.viewport = viewport
     self.observation = observation; self.volume = volume; self.band = band
-    self.projectionID = projectionID; self.state = state
+    self.projectionID = projectionID; self.state = state; self.candles = candles
   }
   public static func == (a: Self, b: Self) -> Bool {
     a.id == b.id && a.series == b.series && a.primaryID == b.primaryID && a.viewport == b.viewport
       && a.observation == b.observation && a.volume == b.volume && a.band?.lower == b.band?.lower
       && a.band?.upper == b.band?.upper && a.projectionID == b.projectionID && a.state == b.state
+      && a.candles == b.candles
   }
 
   /// How one input differs from another, classified in a single pass over the series so hosts that
@@ -94,7 +107,7 @@ public struct LivelineInput: Sendable, Equatable {
             a.multiplier == b.multiplier, a.points == b.points else { return .data }
       if a.opacity != b.opacity { opacityDiffers = true }
     }
-    guard volume == other.volume else { return .data }
+    guard volume == other.volume, candles == other.candles else { return .data }
     let observationDiffers = observation != other.observation
     if opacityDiffers { return observationDiffers ? .data : .emphasis }
     return observationDiffers ? .observation : .none
@@ -129,6 +142,9 @@ public struct LivelineConfiguration: Sendable, Equatable {
   public var exaggerate = false
   public var emptyText = "No chart data"
   public var lerpSpeed = 0.08
+  /// Candlestick colours for rising and falling bars.
+  public var candleUp = LivelineColor(0.30, 0.82, 0.52)
+  public var candleDown = LivelineColor(0.93, 0.36, 0.42)
   public init() {}
 
   public static var sparkline: Self {

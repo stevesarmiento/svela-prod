@@ -163,18 +163,24 @@ struct TokenAvatarStack: View {
   var maxVisible = 4
   var size: CGFloat = 26
   var usesGlass = false
+  /// The first token sits on top of the pile and each later one slips under it, so the stack
+  /// reads left to right in order. Off, the trailing token is on top (the default HStack order).
+  var leadingOnTop = false
 
   var body: some View {
     let visible = Array(items.prefix(maxVisible))
     let extra = max(0, items.count - maxVisible)
     HStack(spacing: -size * 0.3) {
-      ForEach(Array(visible.enumerated()), id: \.offset) { _, item in
-        if usesGlass {
-          GlassTokenLogo(symbol: item.symbol, imageURL: item.imageURL, size: size)
-        } else {
-          TokenLogo(symbol: item.symbol, imageURL: item.imageURL, size: size)
-            .overlay(Circle().strokeBorder(.black.opacity(0.35), lineWidth: 1.5))
+      ForEach(Array(visible.enumerated()), id: \.offset) { index, item in
+        Group {
+          if usesGlass {
+            GlassTokenLogo(symbol: item.symbol, imageURL: item.imageURL, size: size)
+          } else {
+            TokenLogo(symbol: item.symbol, imageURL: item.imageURL, size: size)
+              .overlay(Circle().strokeBorder(.black.opacity(0.35), lineWidth: 1.5))
+          }
         }
+        .zIndex(leadingOnTop ? Double(visible.count - index) : 0)
       }
       if extra > 0 {
         Text("+\(extra)")

@@ -90,9 +90,22 @@ final class AnalysisSession {
         let bundle = try await service.build(coinId: coinId, fallbackName: quote?.name, fallbackSymbol: quote?.symbol)
         try Task.checkCancellation()
         guard generation == runID else { return }
-        self.bundle = bundle
+        self.bundle = bundle; Perf.mark("analysis-bundle-ready")
         #if DEBUG
-        if env.convex.isPreview { text = PreviewData.analysisText; isLoading = false; return }
+        if env.convex.isPreview, ProcessInfo.processInfo.arguments.contains("--perf-stream") {
+          Perf.mark("analysis-stream-begin")
+          let long = Array(String(repeating: PreviewData.analysisText + "\n\n", count: 6))
+          var i = 0
+          while i < long.count {
+            guard !Task.isCancelled, generation == runID else { return }
+            chunks.append(String(long[i..<min(long.count, i + 14)])); i += 14
+            try await Task.sleep(for: .milliseconds(16))
+          }
+          chunks.flush(); isLoading = false
+          Perf.mark("analysis-stream-end chars=\(long.count)")
+          return
+        }
+        if env.convex.isPreview { text = PreviewData.analysisText; isLoading = false; Perf.mark("analysis-text-set"); return }
         #endif
         let body = try JSONEncoder().encode(bundle.data)
         for try await chunk in ai.stream(path: "/api/analyze", body: body, protocol: .text) {

@@ -6,6 +6,9 @@ import SwiftUI
 /// Selected watchlist comparison, with chart controls and editable token holdings.
 struct WatchlistDetailSection: View {
   let group: WatchlistGroup
+  /// The tab whose navigation stack shows this section as a pushed page. Nil inside the
+  /// Watchlists tab, where the section sits under the chooser and follows its selection.
+  var pageTab: AppTab? = nil
   @Environment(AppEnvironment.self) private var env
   @State private var scale: TimeScale = .d1
   /// Scrubbing the comparison chart turns the token rows into its readout.
@@ -13,13 +16,13 @@ struct WatchlistDetailSection: View {
 
   var body: some View {
     // The section stays mounted (invisible) under the chooser; hidden content skips polling and animation.
-    let isVisible = !env.router.showsWatchlistChooser
+    let isVisible = pageTab != nil || !env.router.showsWatchlistChooser
     VStack(spacing: 16) {
-      GroupCoinsChart(group: group, scale: scale, scrub: scrub, isVisible: isVisible)
+      GroupCoinsChart(group: group, scale: scale, scrub: scrub, isVisible: isVisible, hostTab: pageTab ?? .watchlists)
         .padding(.horizontal, 16)
       TimeScalePicker(scales: TimeScale.overviewScales, selection: $scale)
         .padding(.horizontal, 16)
-      CoinRowsList(group: group, scrub: scrub, isVisible: isVisible)
+      CoinRowsList(group: group, scrub: scrub, isVisible: isVisible, pageTab: pageTab)
     }
     .onChange(of: group.id) { _, _ in scrub.setSelection(nil) }
   }
@@ -41,7 +44,7 @@ struct GroupAggregateCard: View {
       HStack {
         Text("Equal-weight return · \(scale.label)").font(.footnote).foregroundStyle(.secondary)
         Spacer()
-        if let change { PercentBadge(pct: change) } else if loading { RingLoader(size: .small, tint: .secondary) } else { Text("—").foregroundStyle(.secondary) }
+        if let change { LiveAggregateBadge(group: group, aggregatePct: change) } else if loading { RingLoader(size: .small, tint: .secondary) } else { Text("—").foregroundStyle(.secondary) }
       }
       if points.count >= 2 {
         AggrSparkline(points: points, isActive: env.isSceneActive && env.router.tab == .watchlists && !env.router.showsWatchlistChooser,
@@ -69,6 +72,19 @@ struct GroupAggregateCard: View {
   }
 }
 
+/// The group's return with live prices folded in. Its own view so ticks re-render the badge only.
+private struct LiveAggregateBadge: View {
+  @Environment(AppEnvironment.self) private var env
+  let group: WatchlistGroup
+  let aggregatePct: Double
+
+  var body: some View {
+    let data = env.watchlistData
+    let quotes = data.coinIds(in: group).compactMap { data.quote($0) }
+    PercentBadge(pct: LiveAggregate.adjusted(aggregatePct, quotes: quotes, realtime: env.realtime))
+  }
+}
+
 /// `multi-line-lightweight.tsx`: one normalized line per coin in the selected group (1D/1W/1M/1Y).
 struct GroupCoinsChart: View {
   @Environment(AppEnvironment.self) private var env
@@ -77,6 +93,8 @@ struct GroupCoinsChart: View {
   var scrub: ComparisonScrubStore? = nil
   /// False while the section sits hidden under the watchlist chooser: the refetch loop pauses.
   var isVisible = true
+  /// The tab this chart is shown in; it animates only while that tab is in front.
+  var hostTab: AppTab = .watchlists
   @State private var byCoin: [String: [TimePoint]] = [:]
   @State private var loading = false
 
@@ -94,7 +112,7 @@ struct GroupCoinsChart: View {
         if loading { RingLoader().frame(height: 220) } else { Text("No chart data yet").font(.footnote).foregroundStyle(.secondary).frame(height: 220) }
       } else {
         SelectedGroupCoinsPlot(series: series, groupID: group.id, scale: scale,
-                               isActive: env.isSceneActive && env.router.tab == .watchlists && !env.router.showsWatchlistChooser,
+                               isActive: env.isSceneActive && env.router.tab == hostTab && isVisible,
                                onSelection: { scrub?.setSelection($0) })
           .frame(height: 300)
       }
@@ -202,6 +220,8 @@ struct CoinRowsList: View {
   let group: WatchlistGroup
   var scrub: ComparisonScrubStore? = nil
   var isVisible = true
+  /// See `WatchlistDetailSection.pageTab`.
+  var pageTab: AppTab? = nil
 
   var body: some View {
     let data = env.watchlistData
@@ -227,28 +247,38 @@ struct CoinRowsList: View {
       }
       .padding(.horizontal, 16)
     }
+    .livePrices(items.map { item in
+      let quote = data.quote(item.coinId)
+      return LiveRow(coinId: item.coinId, symbol: quote?.symbol, referencePriceUsd: quote?.currentPrice)
+    }, scope: "watchlist")
     .onAppear { register(items) }
     .onChange(of: items) { _, next in register(next) }
     .onChange(of: env.router.sheet) { _, sheet in
       if sheet == nil { register(items) }
     }
     .onChange(of: env.router.showsWatchlistChooser) { _, choosing in
+      guard pageTab == nil else { return }
       if choosing { env.selection.release(owner: "watchlist-\(group.id)") }
       else { register(items) }
     }
     .onChange(of: env.router.tab) { _, tab in
-      if tab == .watchlists { register(items) }
+      if tab == pageTab ?? .watchlists { register(items) }
     }
     .onDisappear { env.selection.release(owner: "watchlist-\(group.id)") }
   }
 
   private func register(_ items: [WatchlistItem]) {
-    guard env.router.tab == .watchlists, !env.router.showsWatchlistChooser, env.router.watchlistsPath.isEmpty,
-          env.router.sheet == nil else { return }
     let data = env.watchlistData
-    // Outgoing rows can still receive updates while SwiftUI animates the group change.
-    // Only the displayed group may claim selection or replace its action callbacks.
-    guard data.selectedGroup?.id == group.id else { return }
+    if let pageTab {
+      // A pushed page is the only thing showing its watchlist; it claims selection while in front.
+      guard env.router.tab == pageTab, env.router.sheet == nil else { return }
+    } else {
+      guard env.router.tab == .watchlists, !env.router.showsWatchlistChooser, env.router.watchlistsPath.isEmpty,
+            env.router.sheet == nil else { return }
+      // Outgoing rows can still receive updates while SwiftUI animates the group change.
+      // Only the displayed group may claim selection or replace its action callbacks.
+      guard data.selectedGroup?.id == group.id else { return }
+    }
     env.selection.register(owner: "watchlist-\(group.id)", selectableIds: items.map(\.coinId), onRemove: { ids in
       _ = try await data.removeBulk(coinIds: ids, from: group.id)
     }, onAnalyze: { ids in env.router.openAnalysis(ids, sourceID: "selection-analyze") })
@@ -300,7 +330,7 @@ struct CoinRow: View {
         .accessibilityIdentifier("watchlist-price-\(item.coinId)")
         .fixedSize(horizontal: true, vertical: false)
       }
-      .buttonStyle(.plain)
+      .buttonStyle(TokenRowButtonStyle())
     }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("watchlist-row-\(item.coinId)")
@@ -313,24 +343,26 @@ struct CoinRow: View {
   }
 }
 
-/// Price and change for a row: inspected while the chart is scrubbed, live otherwise. Rolling
-/// digits are reserved for live updates; scrubbing and hidden rows swap values directly.
+/// Price and change for a row: inspected while the chart is scrubbed, live otherwise. Values swap
+/// without animation; a live tick tints the price for a moment (never while scrubbing or hidden).
 private struct CoinRowReadout: View {
   let coinId: String
   let currentPrice: Double?
   let change24h: Double?
   let scrub: ComparisonScrubStore?
   let isVisible: Bool
+  @Environment(AppEnvironment.self) private var env
 
   var body: some View {
     let inspecting = scrub?.isScrubbing == true
-    let price = inspecting ? (scrub?.price(for: coinId) ?? currentPrice) : currentPrice
-    let change = inspecting ? (scrub?.value(for: coinId) ?? scrub?.change(for: coinId) ?? change24h) : change24h
+    // Price and 24h change both follow the live tick, so the row never disagrees with itself.
+    let live = env.realtime.liveReadout(coinId: coinId, snapshotPriceUsd: currentPrice, snapshotChangePct: change24h)
+    let price = inspecting ? (scrub?.price(for: coinId) ?? live.priceUsd) : live.priceUsd
+    let change = inspecting ? (scrub?.value(for: coinId) ?? scrub?.change(for: coinId) ?? live.changePct) : live.changePct
     let animates = isVisible && !inspecting
     VStack(alignment: .trailing, spacing: 3) {
       if let price, price > 0 {
-        UsdText(value: price, font: .subheadline.weight(.medium))
-          .contentTransition(animates ? .numericText(value: price) : .identity)
+        TickingUsdText(value: price, font: .subheadline.weight(.medium), flashes: animates && live.isLive)
         PercentBadge(pct: change, compact: true, animated: false)
           .fixedSize(horizontal: true, vertical: false)
       } else {
@@ -384,13 +416,12 @@ struct HoldingsCell: View {
             .font(.caption.monospacedDigit())
             .foregroundStyle(item.holdings == nil ? .secondary : .primary)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TokenRowButtonStyle())
         .accessibilityLabel(item.holdings == nil ? "Add Holdings" : "Edit token amount")
         .accessibilityIdentifier("edit-holdings-\(item.coinId)")
       }
-      if let h = item.holdings, let p = priceUsd, p > 0 {
-        Text("·").foregroundStyle(.tertiary)
-        Text(UsdFormat.price(h * p)).foregroundStyle(.secondary)
+      if let h = item.holdings {
+        LiveHoldingsValue(coinId: item.coinId, amount: h, snapshotPrice: priceUsd)
       }
     }
     .font(.caption.monospacedDigit())

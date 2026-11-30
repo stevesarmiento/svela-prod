@@ -148,17 +148,9 @@ import Testing
     #expect(d.line.count == 2)
   }
 
-  @Test func metricsAndPyth() {
+  @Test func metrics() {
     #expect(MarketMetrics.fdvUsd(priceUsd: 2, maxSupply: 10) == 20)
     #expect(MarketMetrics.fdvUsd(priceUsd: 2, maxSupply: nil) == nil)
     #expect(MarketMetrics.turnoverPct(volume24hUsd: 5, marketCapUsd: 100) == 5)
-    let tick = PythHermes.normalize(.init(id: "0xabc123", price: .init(price: "1000000000", conf: "25000000", expo: -8, publish_time: 1_730_000_000)))
-    #expect(tick?.feedId == "abc123")
-    #expect(abs((tick?.priceUsd ?? 0) - 10) < 1e-9)
-    #expect(abs((tick?.confidenceUsd ?? 0) - 0.25) < 1e-9)
-    #expect(tick?.publishTimeMs == 1_730_000_000_000)
-    #expect(PythHermes.normalize(.init(id: "f", price: .init(price: "0", conf: "0", expo: 0, publish_time: 1))) == nil)
-    let frame = PythHermes.parseSseDataLine(#"data: {"parsed":[{"id":"a","price":{"price":"1","conf":"0","expo":0,"publish_time":1}},{"id":"b","price":{"price":"2","conf":"0","expo":0,"publish_time":1}}]}"#)
-    #expect(frame?.count == 2)
   }
 }

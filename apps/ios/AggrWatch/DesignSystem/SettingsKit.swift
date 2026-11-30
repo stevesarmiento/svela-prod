@@ -159,7 +159,8 @@ struct SettingsToggleRow: View {
           Text(title).font(.body.weight(.semibold))
         }
       }
-      .tint(Theme.accent)
+      // Not the accent: a white track would swallow the switch's white knob.
+      .tint(.green)
       .onChange(of: isOn) { _, _ in Haptics.selection() }
       if let caption {
         Text(caption).font(.footnote).foregroundStyle(.secondary)

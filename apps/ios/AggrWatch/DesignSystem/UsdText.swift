@@ -71,6 +71,8 @@ struct MoveWithBadge: View {
     VStack(spacing: 16) {
       AnimatedNumber(value: price.wrappedValue)
       Button("Change price") { price.wrappedValue += 125.50 }
+      // Live list price: swaps instantly and tints green / red for a moment.
+      TickingUsdText(value: price.wrappedValue, font: .subheadline.weight(.medium))
       HStack { UsdText(value: 0.0000123); UsdText(value: 3_480); UsdText(value: nil) }
       Text(StyledUsd.price(price.wrappedValue)).font(.number(size: 30))
       MoveWithBadge(usdMove: 184.50, pct: 2.84)

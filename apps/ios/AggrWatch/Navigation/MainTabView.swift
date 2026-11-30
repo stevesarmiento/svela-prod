@@ -2,7 +2,7 @@ import AggrAPI
 import SwiftUI
 
 /// Mirrors the web bottom dock (`components/navigation/bottom-nav-constants.ts`): Overview, Watchlists, Compare, Screener.
-/// The system search tab replaces the `/` command palette.
+/// The system search tab replaces the `/` command palette. `AppScope` decides which tabs are shown.
 enum AppTab: Hashable {
   case overview, watchlists, compare, screener, search
 }
@@ -13,29 +13,34 @@ struct MainTabView: View {
 
   var body: some View {
     @Bindable var router = env.router
+    let scope = router.scope
     TabView(selection: $router.tab) {
-      Tab(value: .overview) {
-        NavigationStack(path: $router.overviewPath) {
-          OverviewView().navigationDestination(for: Route.self, destination: destination)
-            .modifier(SelectionNavigationModifier(tab: .overview))
+      if scope.shows(.overview) {
+        Tab(value: .overview) {
+          NavigationStack(path: $router.overviewPath) {
+            OverviewView().navigationDestination(for: Route.self, destination: destination)
+              .modifier(SelectionNavigationModifier(tab: .overview))
+          }
+        } label: {
+          Image("NavigationOverview").renderingMode(.template).accessibilityLabel("Overview")
         }
-      } label: {
-        Image("NavigationOverview").renderingMode(.template).accessibilityLabel("Overview")
       }
-      Tab(value: .watchlists) {
-        NavigationStack(path: $router.watchlistsPath) {
-          WatchlistsView().navigationDestination(for: Route.self, destination: destination)
-            .modifier(SelectionNavigationModifier(tab: .watchlists))
+      if scope.shows(.watchlists) {
+        Tab(value: .watchlists) {
+          NavigationStack(path: $router.watchlistsPath) {
+            WatchlistsView().navigationDestination(for: Route.self, destination: destination)
+              .modifier(SelectionNavigationModifier(tab: .watchlists))
+          }
+        } label: {
+          Image("NavigationWatchlists").renderingMode(.template).accessibilityLabel("Watchlists")
         }
-      } label: {
-        Image("NavigationWatchlists").renderingMode(.template).accessibilityLabel("Watchlists")
       }
       Tab(value: .compare) {
         NavigationStack(path: $router.comparePath) {
           CompareView().navigationDestination(for: Route.self, destination: destination)
         }
       } label: {
-        Image("NavigationCompare").renderingMode(.template).accessibilityLabel("Compare")
+        Image("NavigationCompare").renderingMode(.template).accessibilityLabel(scope.compareTitle)
       }
       Tab(value: .screener) {
         NavigationStack(path: $router.screenerPath) {
@@ -66,8 +71,7 @@ struct MainTabView: View {
     }
     .sheet(item: $router.sheet) { sheet in
       switch sheet {
-      case .createGroup: GroupEditorSheet(mode: .create)
-      case .editGroup(let g): GroupEditorSheet(mode: .edit(g))
+      case .editGroup(let g): GroupEditorSheet(group: g)
       case .coinSearch(let targetGroupId):
         NavigationStack {
           CoinSearchView(mode: .addToWatchlist, initialTargetGroupId: targetGroupId)
@@ -76,7 +80,18 @@ struct MainTabView: View {
       case .settings: SettingsView()
       }
     }
+    // Creating a watchlist is a page, not a sheet: it zooms out of the create button and
+    // collapses back into it on pull or close.
+    .fullScreenPage(item: $router.watchlistSetup, sourceID: { $0.sourceID }) { _, close in
+      WatchlistSetupFlow(close: close)
+    }
     .overlay { ToastOverlay() }
+    .onAppear {
+      Perf.mark("main-tab-appear")
+      #if DEBUG
+      PerfAuto.shared.startIfRequested(env)
+      #endif
+    }
     .task { env.warnIfAPIHostUnreachableFromDevice() }
     .task(id: "\(env.isReadyForUserData)|\(env.isSceneActive)|\(env.foregroundRevision)") {
       if env.isReadyForUserData && env.isSceneActive { await env.watchlistData.refreshOnForeground() }
@@ -88,6 +103,7 @@ struct MainTabView: View {
   private func destination(_ route: Route) -> some View {
     switch route {
     case .tokenDetail(let coinId, let groupSlug): TokenDetailView(coinId: coinId, groupSlug: groupSlug)
+    case .watchlist(let groupId): WatchlistPageView(groupId: groupId)
     }
   }
 }
@@ -97,9 +113,12 @@ struct MainTabView: View {
 struct SelectionNavigationModifier: ViewModifier {
   let tab: AppTab
   var owner: String? = nil
+  /// A large leading title. An empty string shows none at rest but keeps the leading
+  /// "N Selected" header while selecting.
   var title: String? = nil
   @Environment(AppEnvironment.self) private var env
   @State private var confirmingRemoval = false
+  @State private var confirmingWatchlistRemoval = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private var usesWatchlistHeader: Bool { tab == .watchlists && owner == nil && title == nil }
   private var selecting: Bool {
@@ -121,7 +140,7 @@ struct SelectionNavigationModifier: ViewModifier {
                   .font(title == nil ? .number(.headline, weight: .regular) : .number(.title2, weight: .bold))
                   .contentTransition(reduceMotion ? .opacity : .numericText())
                   .transition(SelectionMotion.disclose(anchor: title == nil ? .center : .leading, reduceMotion: reduceMotion))
-              } else if let title {
+              } else if let title, !title.isEmpty {
                 Text(title)
                   .font(.system(.title2, design: .rounded, weight: .bold))
                   .transition(SelectionMotion.disclose(anchor: .leading, reduceMotion: reduceMotion))
@@ -149,12 +168,18 @@ struct SelectionNavigationModifier: ViewModifier {
             TokenSelectionActionBar(
               canRemove: env.selection.canRemove, isBusy: env.selection.isRemoving,
               canAnalyze: env.selection.canAnalyze,
+              watchlist: env.selection.watchlistActionKind,
               onCancel: { withAnimation(Motion.animation(Motion.ui, reduceMotion: reduceMotion)) { env.selection.clear() } },
               onRemove: { confirmingRemoval = true },
-              onAnalyze: { env.selection.onAnalyze?(Array(env.selection.selected)) }
+              onAnalyze: { env.selection.onAnalyze?(Array(env.selection.selected)) },
+              onWatchlist: {
+                // Adding is cheap to undo; leaving a watchlist is confirmed, as the swipe is.
+                if env.selection.watchlistActionKind == .remove { confirmingWatchlistRemoval = true }
+                else { Task { await env.selection.performWatchlistAction(toasts: env.toasts) } }
+              }
             )
             .transition(SelectionMotion.disclose(anchor: .bottom, edge: .bottom, reduceMotion: reduceMotion))
-            if !env.selection.canAnalyze && !env.selection.isRemoving {
+            if env.selection.watchlistAction == nil && !env.selection.canAnalyze && !env.selection.isRemoving {
               Text("Select up to \(SelectionStore.maxAnalyzeTokens) different tokens to analyze.")
                 .font(.footnote).foregroundStyle(.secondary)
                 .padding(.horizontal, 20)
@@ -174,7 +199,14 @@ struct SelectionNavigationModifier: ViewModifier {
       } message: {
         Text("Tokens are removed from their selected watchlists. Holdings are also cleared when a token leaves its last watchlist.")
       }
-      .onChange(of: selecting) { _, active in if !active { confirmingRemoval = false } }
+      .confirmationDialog("Remove from \(env.selection.watchlistAction?.watchlistName ?? "watchlist")?", isPresented: $confirmingWatchlistRemoval, titleVisibility: .visible) {
+        Button("Remove \(env.selection.selected.count) \(env.selection.selected.count == 1 ? "token" : "tokens")", role: .destructive) {
+          Task { await env.selection.performWatchlistAction(toasts: env.toasts) }
+        }
+      } message: {
+        Text("If this is a token’s last watchlist, its saved holdings will also be cleared.")
+      }
+      .onChange(of: selecting) { _, active in if !active { confirmingRemoval = false; confirmingWatchlistRemoval = false } }
   }
 }
 

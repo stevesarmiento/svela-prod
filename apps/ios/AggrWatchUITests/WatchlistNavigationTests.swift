@@ -5,7 +5,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testComparisonAccordionSwipeScopesWithoutSelectingTokens() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Compare"].tap()
     let expand = app.buttons["Expand all"]
@@ -31,24 +31,24 @@ final class WatchlistNavigationTests: XCTestCase {
       XCTAssertLessThan(first.frame.minY, second.frame.minY)
     }
     capture("Compare inline header and sorted closed accordions")
-    core.swipeLeft()
+    core.swipeRight()
     XCTAssertEqual(core.value as? String, "Collapsed, Chart focused")
     XCTAssertFalse(app.buttons["Cancel selection"].exists)
     capture("Accordion scope focuses Core holdings")
-    growth.swipeLeft()
+    growth.swipeRight()
     XCTAssertEqual(growth.value as? String, "Collapsed, Chart focused")
     XCTAssertEqual(core.value as? String, "Collapsed, Chart focused")
     capture("Multiple watchlists scoped with icon badges")
-    growth.swipeLeft()
+    growth.swipeRight()
     XCTAssertEqual(growth.value as? String, "Collapsed")
     XCTAssertEqual(core.value as? String, "Collapsed, Chart focused")
-    growth.swipeLeft()
+    growth.swipeRight()
     XCTAssertEqual(growth.value as? String, "Collapsed, Chart focused")
     core.tap()
     XCTAssertEqual(core.value as? String, "Expanded, Chart focused")
     let token = app.descendants(matching: .any)["comparison-token-preview-core|bitcoin"].firstMatch
     XCTAssertTrue(token.waitForExistence(timeout: 5))
-    token.swipeLeft()
+    token.swipeRight()
     let cancel = app.buttons["Cancel selection"]
     XCTAssertTrue(cancel.waitForExistence(timeout: 5))
     // Token selection remains independent from the focused watchlist.
@@ -58,10 +58,10 @@ final class WatchlistNavigationTests: XCTestCase {
     core.tap()
     // Let the collapsing rows settle and bring the header clear of the bottom dock.
     app.scrollViews.firstMatch.swipeUp()
-    growth.swipeLeft()
+    growth.swipeRight()
     XCTAssertEqual(growth.value as? String, "Collapsed")
     XCTAssertEqual(core.value as? String, "Collapsed, Chart focused")
-    core.swipeLeft()
+    core.swipeRight()
     XCTAssertEqual(core.value as? String, "Collapsed")
     capture("Accordion scope cleared restores comparison lines")
   }
@@ -69,7 +69,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testWatchlistTokenSortPreservesSelection() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     let card = app.buttons["watchlist-card-preview-core"]
@@ -84,7 +84,7 @@ final class WatchlistNavigationTests: XCTestCase {
     XCTAssertEqual(filter.value as? String, "24h change: high to low")
     XCTAssertLessThan(sol.frame.minY, btc.frame.minY)
     XCTAssertLessThan(btc.frame.minY, eth.frame.minY)
-    btc.swipeLeft()
+    btc.swipeRight()
     XCTAssertTrue(app.buttons["Cancel selection"].waitForExistence(timeout: 5))
     filter.tap(); app.buttons["Price: low to high"].tap()
     XCTAssertLessThan(sol.frame.minY, eth.frame.minY)
@@ -99,7 +99,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testEthereumSwipeSelectionInLargeWatchlistDetail() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "--preview-large-token-list", "-watchlists.wt", "grid", "-watchlists.tokenSort", "original"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "--preview-large-token-list", "-watchlists.wt", "grid", "-watchlists.tokenSort", "original"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     let card = app.buttons["watchlist-card-preview-core"]
@@ -108,12 +108,12 @@ final class WatchlistNavigationTests: XCTestCase {
     XCTAssertTrue(chart.waitForExistence(timeout: 10))
     let eth = app.buttons["watchlist-token-ethereum"]
     XCTAssertTrue(eth.waitForExistence(timeout: 5))
-    eth.swipeLeft()
+    eth.swipeRight()
     let cancel = app.buttons["Cancel selection"]
     XCTAssertTrue(cancel.waitForExistence(timeout: 5))
     XCTAssertEqual(app.staticTexts["watchlist-selection-title"].label, "1 Selected")
     capture("Ethereum selected in a forty-token watchlist")
-    app.buttons["watchlist-token-bitcoin"].swipeLeft()
+    app.buttons["watchlist-token-bitcoin"].swipeRight()
     XCTAssertEqual(app.staticTexts["watchlist-selection-title"].label, "2 Selected")
     eth.tap()
     XCTAssertEqual(app.staticTexts["watchlist-selection-title"].label, "1 Selected")
@@ -129,7 +129,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testLivelineComparisonTogglesRangesAndScroll() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Compare"].tap()
     let chart = app.descendants(matching: .any)["watchlists-comparison-chart"].firstMatch
@@ -154,7 +154,7 @@ final class WatchlistNavigationTests: XCTestCase {
     XCTAssertFalse(app.buttons["comparison-series-bitcoin"].exists)
     let btc = app.buttons["watchlist-token-bitcoin"]
     XCTAssertTrue(btc.waitForExistence(timeout: 5))
-    btc.swipeLeft()
+    btc.swipeRight()
     let cancel = app.buttons["Cancel selection"]
     XCTAssertTrue(cancel.waitForExistence(timeout: 5))
     capture("Liveline selected Bitcoin with other lines dimmed")
@@ -165,7 +165,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testWatchlistCardsFinishLoadingIndependently() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "--preview-progressive-charts", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "--preview-progressive-charts", "-watchlists.wt", "grid"]
     app.launch()
     let slow = app.buttons["watchlist-card-preview-core"]
     let fast = app.buttons["watchlist-card-preview-growth"]
@@ -188,7 +188,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testLoadingShineWithPartiallyCachedWatchlists() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "--preview-delayed-charts", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "--preview-delayed-charts", "-watchlists.wt", "grid"]
     app.launch()
     let loading = app.buttons["watchlist-card-preview-core"]
     let cached = app.buttons["watchlist-card-preview-growth"]
@@ -239,20 +239,20 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testIllustratedEmptyStatesKeepWorkingActions() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "--preview-empty", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "--preview-empty", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     XCTAssertTrue(app.staticTexts["Build your first watchlist"].waitForExistence(timeout: 10))
     capture("Illustrated empty watchlists")
     app.buttons["Create Watchlist"].tap()
-    XCTAssertTrue(app.navigationBars["New Watchlist"].waitForExistence(timeout: 5))
-    app.buttons["Cancel"].tap()
+    XCTAssertTrue(app.staticTexts["Name your watchlist"].waitForExistence(timeout: 5))
+    app.buttons["watchlist-setup-back"].tap()
     app.tabBars.buttons["Compare"].tap()
     XCTAssertTrue(app.staticTexts["No watchlists to compare"].waitForExistence(timeout: 5))
     capture("Illustrated empty comparison")
     app.buttons["Create Watchlist"].tap()
-    XCTAssertTrue(app.navigationBars["New Watchlist"].waitForExistence(timeout: 5))
-    app.buttons["Cancel"].tap()
+    XCTAssertTrue(app.staticTexts["Name your watchlist"].waitForExistence(timeout: 5))
+    app.buttons["watchlist-setup-back"].tap()
     app.tabBars.buttons["Overview"].tap()
     XCTAssertTrue(app.staticTexts["Your holdings overview"].waitForExistence(timeout: 5))
     capture("Illustrated empty overview")
@@ -263,7 +263,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testOverviewLivelineMarketCapRangesAndScroll() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation"]
     app.launch()
     app.tabBars.buttons["Overview"].tap()
     let chart = app.descendants(matching: .any)["overview-performance-chart"].firstMatch
@@ -289,7 +289,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testWatchlistSortMenuReordersCardsAndPreservesSelection() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     let core = app.buttons["watchlist-card-preview-core"]
@@ -325,7 +325,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testComparisonSelectionHeaderRestoresWithoutMovingToolbar() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     let card = app.buttons["watchlist-card-preview-core"]
@@ -342,7 +342,7 @@ final class WatchlistNavigationTests: XCTestCase {
     let cancel = app.buttons["Cancel selection"]
 
     for _ in 0..<2 {
-      row.swipeLeft()
+      row.swipeRight()
       XCTAssertTrue(count.waitForExistence(timeout: 5))
       XCTAssertEqual(count.label, "1 Selected")
       XCTAssertFalse(title.isHittable)
@@ -361,7 +361,7 @@ final class WatchlistNavigationTests: XCTestCase {
       XCTAssertTrue(title.isHittable)
       XCTAssertEqual(title.frame.minX, originalTitleFrame.minX, accuracy: 1)
       XCTAssertEqual(title.frame.midY, originalTitleFrame.midY, accuracy: 1)
-      row.swipeLeft()
+      row.swipeRight()
       XCTAssertTrue(count.waitForExistence(timeout: 5))
       XCTAssertTrue(cancel.waitForExistence(timeout: 5))
       cancel.tap()
@@ -376,7 +376,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testColdFirstTapShowsWatchlistHeader() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "-watchlists.wt", "grid"]
     // Exercise both the restored watchlist and a different first selection.
     for (id, name) in [("preview-core", "Core holdings"), ("preview-growth", "On my radar")] {
       app.launch()
@@ -404,13 +404,13 @@ final class WatchlistNavigationTests: XCTestCase {
     try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Wide-layout check runs on iPad")
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "--preview-analysis-derivatives", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "--preview-analysis-derivatives", "-watchlists.wt", "grid"]
     app.launch()
     app.buttons["Watchlists"].firstMatch.tap()
     let card = app.buttons["watchlist-card-preview-core"]
     XCTAssertTrue(card.waitForExistence(timeout: 5)); card.tap()
     let token = app.buttons["watchlist-token-bitcoin"]
-    XCTAssertTrue(token.waitForExistence(timeout: 5)); token.swipeLeft()
+    XCTAssertTrue(token.waitForExistence(timeout: 5)); token.swipeRight()
     app.buttons["Analyze selected"].tap()
     let report = app.staticTexts["Market overview"]
     let metrics = app.descendants(matching: .any)["Market metrics"].firstMatch
@@ -426,13 +426,13 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testSingleAnalysisIncludesChartAndMarketSidebar() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "--preview-analysis-derivatives", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "--preview-analysis-derivatives", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     app.buttons["watchlist-card-preview-core"].tap()
     let token = app.buttons["watchlist-token-bitcoin"]
     XCTAssertTrue(token.waitForExistence(timeout: 5))
-    token.swipeLeft()
+    token.swipeRight()
     app.buttons["Analyze selected"].tap()
     XCTAssertTrue(app.staticTexts["Market overview"].waitForExistence(timeout: 10))
     let chart = app.descendants(matching: .any)["analysis-price-chart"].firstMatch
@@ -474,13 +474,13 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testComparisonAnalysisIncludesChartsRiskCorrelationAndFlow() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "--preview-analysis-derivatives", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "--preview-analysis-derivatives", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     app.buttons["watchlist-card-preview-core"].tap()
     let btc = app.buttons["watchlist-token-bitcoin"]
     XCTAssertTrue(btc.waitForExistence(timeout: 5))
-    btc.swipeLeft()
+    btc.swipeRight()
     app.buttons["watchlist-token-ethereum"].tap()
     app.buttons["Analyze selected"].tap()
     XCTAssertTrue(app.descendants(matching: .any)["analysis-comparison-chart"].firstMatch.waitForExistence(timeout: 15))
@@ -519,23 +519,26 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testWebActionIconsInGlassControls() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     let create = app.buttons["Create watchlist"]
     XCTAssertTrue(create.waitForExistence(timeout: 5))
     capture("Web create-watchlist icon")
     create.tap()
-    XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 3))
-    app.buttons["Cancel"].tap()
+    XCTAssertTrue(app.staticTexts["Name your watchlist"].waitForExistence(timeout: 5))
+    app.buttons["watchlist-setup-back"].tap()
+    XCTAssertTrue(app.staticTexts["Name your watchlist"].waitForNonExistence(timeout: 5))
     app.buttons["watchlist-card-preview-core"].tap()
     XCTAssertTrue(app.buttons["Add token"].waitForExistence(timeout: 5))
     app.buttons["Add token"].tap()
-    XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
-    app.buttons["Done"].tap()
+    // The sheet opens into the search field; cancelling the search closes the sheet.
+    let cancelSearch = app.buttons["close"]
+    XCTAssertTrue(cancelSearch.waitForExistence(timeout: 5))
+    cancelSearch.tap()
     let token = app.buttons["watchlist-token-bitcoin"]
     XCTAssertTrue(token.waitForExistence(timeout: 5))
-    token.swipeLeft()
+    token.swipeRight()
     XCTAssertTrue(app.buttons["Analyze selected"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["Analyze selected"].isHittable)
     capture("Web Analyze icon in selection glass pill")
@@ -566,7 +569,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testHoldingsRowHeightStaysFixedDuringSelection() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     let card = app.buttons["watchlist-card-preview-core"]
@@ -580,7 +583,7 @@ final class WatchlistNavigationTests: XCTestCase {
     let originalRowHeight = row.frame.height
     let originalFrames = [identity.frame, price.frame, holdings.frame]
     capture("Token identity and inline holdings")
-    identity.swipeLeft()
+    identity.swipeRight()
     let cancel = app.buttons["Cancel selection"]
     XCTAssertTrue(cancel.waitForExistence(timeout: 5))
     XCTAssertEqual(row.frame.height, originalRowHeight, accuracy: 1)
@@ -605,7 +608,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testGlassWatchlistGridScrollAndResume() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "--preview-large-watchlists", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "--preview-large-watchlists", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     let first = app.buttons["watchlist-card-preview-core"]
@@ -647,7 +650,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testWatchlistGlassContextMenuPreservesSelectionRing() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     let selected = app.buttons["watchlist-card-preview-core"]
@@ -675,7 +678,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testTokenPullDismissalRespectsContentScroll() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     let card = app.buttons["watchlist-card-preview-core"]
@@ -719,7 +722,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testMinimalPriceChartRangesScrubScrollAndReopen() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     let card = app.buttons["watchlist-card-preview-core"]
@@ -734,16 +737,28 @@ final class WatchlistNavigationTests: XCTestCase {
     XCTAssertFalse(app.staticTexts["CACHED"].exists)
     XCTAssertTrue(app.buttons["token-bookmark"].isHittable)
     capture("Simple token chart expanded")
-    XCTAssertTrue(app.staticTexts["token-header-period"].exists)
     let start = chart.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.35))
     start.press(forDuration: 0.25, thenDragTo: chart.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.35)))
     XCTAssertTrue(close.exists)
     XCTAssertTrue(app.descendants(matching: .any)["price-chart-inspection"].firstMatch.waitForNonExistence(timeout: 3))
+    // Ranges live in the chart options panel beside the section tabs; it stays open across picks.
+    let options = app.buttons["token-chart-options"]
+    XCTAssertTrue(options.waitForExistence(timeout: 5))
+    options.tap()
     for timeframe in ["1W", "1M", "1Y", "1D"] {
+      XCTAssertTrue(app.buttons[timeframe].waitForExistence(timeout: 3))
       app.buttons[timeframe].tap()
       XCTAssertTrue(chart.waitForExistence(timeout: 5))
       XCTAssertTrue(close.exists)
     }
+    // Candles replace the line and the pick closes the panel.
+    app.buttons["Candles"].tap()
+    XCTAssertTrue(app.buttons["Candles"].waitForNonExistence(timeout: 3))
+    capture("Simple token chart candles")
+    options.tap()
+    XCTAssertTrue(app.buttons["Line"].waitForExistence(timeout: 3))
+    app.buttons["Line"].tap()
+    XCTAssertTrue(app.buttons["Line"].waitForNonExistence(timeout: 3))
     let oldY = chart.frame.minY
     chart.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.6)).press(forDuration: 0.01,
       thenDragTo: chart.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.1)))
@@ -751,8 +766,13 @@ final class WatchlistNavigationTests: XCTestCase {
     capture("Simple token chart compact header")
     XCTAssertFalse(app.staticTexts["token-header-name"].exists)
     XCTAssertTrue(app.staticTexts["token-header-price"].exists)
-    XCTAssertTrue(app.staticTexts["token-header-period"].exists)
-    XCTAssertTrue(app.buttons["token-actions"].isHittable)
+    // Compact, the range's price line stands in for the actions.
+    XCTAssertTrue(app.descendants(matching: .any)["token-header-chart"].firstMatch.exists)
+    XCTAssertTrue(close.isHittable)
+    // Back at the top the actions return.
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).press(forDuration: 0.01,
+      thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+    XCTAssertTrue(app.buttons["token-actions"].waitForExistence(timeout: 3))
     XCTAssertTrue(app.buttons["token-bookmark"].isHittable)
     XCTAssertLessThanOrEqual(app.buttons["token-actions"].frame.maxX, app.frame.maxX)
     app.buttons["token-actions"].tap()
@@ -770,7 +790,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testMinimalPriceChartWithLargeText() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "-watchlists.wt", "grid",
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "-watchlists.wt", "grid",
                            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
@@ -781,20 +801,22 @@ final class WatchlistNavigationTests: XCTestCase {
     let chart = app.descendants(matching: .any)["native-price-chart"].firstMatch
     XCTAssertTrue(chart.waitForExistence(timeout: 5))
     capture("Simple token chart large text")
-    app.buttons["1W"].tap()
+    app.buttons["token-chart-options"].tap()
+    XCTAssertTrue(app.buttons["1M"].waitForExistence(timeout: 3))
+    app.buttons["1M"].tap()
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap()
     chart.swipeUp()
     XCTAssertTrue(app.buttons["token-page-close"].isHittable)
-    XCTAssertTrue(app.buttons["token-actions"].isHittable)
-    XCTAssertTrue(app.buttons["token-bookmark"].isHittable)
+    XCTAssertTrue(app.descendants(matching: .any)["token-header-chart"].firstMatch.exists)
     capture("Simple token chart compact large text")
     app.buttons["token-page-close"].tap()
     XCTAssertTrue(chart.waitForNonExistence(timeout: 5))
   }
 
-  @MainActor func testAddTokenSheetSelectionReturnsToWatchlist() {
+  @MainActor func testAddTokenSheetSelectionOffersAddAndReturnsToWatchlist() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     let card = app.buttons["watchlist-card-preview-growth"]
@@ -803,29 +825,36 @@ final class WatchlistNavigationTests: XCTestCase {
     app.buttons["Add token"].tap()
     let bitcoin = app.buttons["search-token-bitcoin"]
     XCTAssertTrue(bitcoin.waitForExistence(timeout: 5))
-    bitcoin.swipeRight()
+    bitcoin.swipeLeft()
     // Adding should commit directly, whereas removing an existing bookmark confirms.
     // Offline fixtures reject writes; verify the action reaches the real mutation path
     // and reports its error rather than pretending to save the bookmark.
     XCTAssertTrue(app.staticTexts["Could not update watchlist"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.alerts.firstMatch.exists)
-    bitcoin.swipeLeft()
+    // Selecting in the sheet offers Add for a token outside the target watchlist.
+    bitcoin.swipeRight()
     let cancel = app.buttons["Cancel selection"]
     XCTAssertTrue(cancel.waitForExistence(timeout: 5))
-    capture("Add token sheet selection")
+    XCTAssertTrue(app.buttons["Add selected to watchlist"].exists)
+    XCTAssertFalse(app.buttons["Analyze selected"].exists)
+    capture("Add token sheet selection with Add")
     cancel.tap()
-    app.buttons["Done"].tap()
+    XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+    // Cancelling the search closes the sheet.
+    let cancelSearch = app.buttons["close"]
+    XCTAssertTrue(cancelSearch.waitForExistence(timeout: 5))
+    cancelSearch.tap()
     let solana = app.buttons["watchlist-token-solana"]
     XCTAssertTrue(solana.waitForExistence(timeout: 5))
-    solana.swipeLeft()
+    solana.swipeRight()
     XCTAssertTrue(cancel.waitForExistence(timeout: 5))
     cancel.tap()
   }
 
-  @MainActor func testSearchCardsSelectionBookmarkAndNavigation() {
+  @MainActor func testSearchCardsSelectionOffersAddOrRemove() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "-watchlists.wt", "grid"]
     app.launch()
     // Pick a known target watchlist before opening search.
     app.tabBars.buttons["Watchlists"].tap()
@@ -836,15 +865,25 @@ final class WatchlistNavigationTests: XCTestCase {
     let row = app.buttons["search-token-bitcoin"]
     XCTAssertTrue(row.waitForExistence(timeout: 10))
     capture("Search token cards on black")
-    row.swipeLeft()
+    // Selecting a token already in the target watchlist offers Remove, confirmed before it runs.
+    row.swipeRight()
     let cancel = app.buttons["Cancel selection"]
     XCTAssertTrue(cancel.waitForExistence(timeout: 5))
-    XCTAssertTrue(app.buttons["Analyze selected"].exists)
-    capture("Search selection controls")
+    let remove = app.buttons["Remove selected from watchlist"]
+    XCTAssertTrue(remove.exists)
+    XCTAssertFalse(app.buttons["Analyze selected"].exists)
+    capture("Search selection with Remove")
+    remove.tap()
+    let confirm = app.buttons["Remove 1 token"]
+    XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+    // The dialog's Cancel sits in the sheet; a tap outside dismisses it the same way.
+    if app.sheets.buttons["Cancel"].exists { app.sheets.buttons["Cancel"].tap() }
+    else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap() }
+    XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
     row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
     XCTAssertFalse(app.buttons["token-page-close"].exists)
-    row.swipeRight()
+    row.swipeLeft()
     XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
     app.alerts.buttons["Cancel"].tap()
     row.tap()
@@ -859,7 +898,7 @@ final class WatchlistNavigationTests: XCTestCase {
     let solana = app.buttons["search-token-solana"]
     XCTAssertTrue(row.waitForNonExistence(timeout: 5))
     XCTAssertTrue(solana.waitForExistence(timeout: 5))
-    solana.swipeLeft()
+    solana.swipeRight()
     XCTAssertTrue(cancel.waitForExistence(timeout: 5))
     cancel.tap()
     XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
@@ -870,7 +909,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testIndicatorCrosshairTracksFingerAfterPan() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     let card = app.buttons["watchlist-card-preview-core"]
@@ -901,7 +940,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testTokenIndicatorsRenderPanAndScrub() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     let card = app.buttons["watchlist-card-preview-core"]
@@ -938,7 +977,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testTokenStatsPreserveMetricsAndExplainValues() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     let card = app.buttons["watchlist-card-preview-core"]
@@ -946,6 +985,10 @@ final class WatchlistNavigationTests: XCTestCase {
     let row = app.buttons["watchlist-token-bitcoin"]
     XCTAssertTrue(row.waitForExistence(timeout: 5)); row.tap()
     XCTAssertTrue(app.buttons["token-page-close"].waitForExistence(timeout: 5))
+    // Market stats live on their own tab under the chart.
+    let statsTab = app.buttons["token-section-marketStats"]
+    XCTAssertTrue(statsTab.waitForExistence(timeout: 5))
+    statsTab.tap()
     let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.80))
     start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -360)))
     let marketCap = app.buttons["token-stat-mcap"]
@@ -966,7 +1009,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testTokenChromeWhileScrolled() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     let card = app.buttons["watchlist-card-preview-core"]
@@ -989,7 +1032,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testTapDeselectThenSelectInAnotherWatchlist() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     for (group, coin) in [("preview-core", "bitcoin"), ("preview-growth", "solana"),
@@ -1000,7 +1043,7 @@ final class WatchlistNavigationTests: XCTestCase {
       card.tap()
       let row = app.buttons["watchlist-token-\(coin)"]
       XCTAssertTrue(row.waitForExistence(timeout: 5))
-      row.swipeLeft()
+      row.swipeRight()
       let cancel = app.buttons["Cancel selection"]
       XCTAssertTrue(cancel.waitForExistence(timeout: 5))
       // Tap the physical row overlay: its content button is disabled in selection mode.
@@ -1016,7 +1059,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testChooserTokenDismissalAndComparisonState() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "-watchlists.wt", "grid"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "-watchlists.wt", "grid"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "watchlist-card-")).firstMatch
@@ -1071,7 +1114,7 @@ final class WatchlistNavigationTests: XCTestCase {
     close.tap()
     XCTAssertTrue(close.waitForNonExistence(timeout: 5))
     XCTAssertTrue(token.isHittable)
-    token.swipeLeft()
+    token.swipeRight()
     let cancel = app.buttons["Cancel selection"]
     XCTAssertTrue(cancel.waitForExistence(timeout: 5))
     XCTAssertFalse(close.exists)
@@ -1082,7 +1125,7 @@ final class WatchlistNavigationTests: XCTestCase {
   @MainActor func testLogoCloseStaysDismissedAcrossRepeatedOpenings() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures", "-watchlists.wt", "chart"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation", "-watchlists.wt", "chart"]
     app.launch()
     app.tabBars.buttons["Watchlists"].tap()
     let title = app.buttons["comparison-title"]

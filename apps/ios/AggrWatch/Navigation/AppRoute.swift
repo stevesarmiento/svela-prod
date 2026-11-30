@@ -5,6 +5,8 @@ import Observation
 /// Pushable destinations (per-tab `NavigationStack`).
 enum Route: Hashable {
   case tokenDetail(coinId: String, groupSlug: String?)
+  /// One watchlist's own page: its tokens charted together, and its token table.
+  case watchlist(groupId: String)
 }
 
 /// Source identity includes the row's context: a token can appear in several watchlists.
@@ -23,16 +25,19 @@ struct AnalysisPresentation: Identifiable, Hashable {
   var id: String { "\(sourceID ?? "link")|\(coinIds.joined(separator: ","))" }
 }
 
+struct WatchlistSetupPresentation: Identifiable, Hashable {
+  var sourceID: String?
+  var id: String { sourceID ?? "create" }
+}
+
 /// Modal destinations.
 enum SheetRoute: Identifiable, Hashable {
-  case createGroup
   case editGroup(WatchlistGroup)
   case coinSearch(targetGroupId: String?)
   case settings
 
   var id: String {
     switch self {
-    case .createGroup: "createGroup"
     case .editGroup(let g): "editGroup:\(g.id)"
     case .coinSearch(let g): "coinSearch:\(g ?? "-")"
     case .settings: "settings"
@@ -42,13 +47,16 @@ enum SheetRoute: Identifiable, Hashable {
 
 @Observable
 final class AppRouter {
-  var tab: AppTab = .watchlists
+  let scope: AppScope
+  var tab: AppTab
   var overviewPath: [Route] = []
   var watchlistsPath: [Route] = []
   var comparePath: [Route] = []
   var screenerPath: [Route] = []
   var searchPath: [Route] = []
   var sheet: SheetRoute?
+  /// The create-watchlist page; `sourceID` names the control it zooms out of, nil cross-dissolves.
+  var watchlistSetup: WatchlistSetupPresentation?
   var tokenPresentation: TokenPresentation?
   /// Stacks over the token page when both are set.
   var analysisPresentation: AnalysisPresentation?
@@ -62,6 +70,11 @@ final class AppRouter {
   /// Screener deep link waiting for the screener store to consume (`/screener?dsl=&sort=&q=`).
   var pendingScreenerLink: (dsl: String?, sort: String?, q: String?)?
 
+  init(scope: AppScope = .current) {
+    self.scope = scope
+    tab = scope.resolved(.watchlists)
+  }
+
   func push(_ route: Route, on tab: AppTab? = nil) {
     let target = tab ?? self.tab
     switch target {
@@ -74,12 +87,14 @@ final class AppRouter {
   }
 
   func openToken(_ coinId: String, groupSlug: String? = nil, sourceID: String? = nil) {
+    Perf.mark("open-token-tap \(coinId)")
     tokenPresentation = TokenPresentation(coinId: coinId, groupSlug: groupSlug, sourceID: sourceID)
   }
 
   /// Opens the analysis page for one token (deep analysis) or several (comparison).
   func openAnalysis(_ coinIds: [String], sourceID: String? = nil) {
     guard !coinIds.isEmpty else { return }
+    Perf.mark("open-analysis-tap")
     analysisPresentation = AnalysisPresentation(coinIds: coinIds, sourceID: sourceID)
   }
 
@@ -96,16 +111,16 @@ final class AppRouter {
   func handle(_ link: DeepLink, watchlistData: WatchlistDataStore) {
     sheetAfterPageDismissal = nil
     switch link {
-    case .tab(let t): analysisPresentation = nil; tokenPresentation = nil; tab = t
+    case .tab(let t): analysisPresentation = nil; tokenPresentation = nil; tab = scope.resolved(t)
     case .token(let coinId, let slug):
-      tab = .watchlists
+      tab = scope.resolved(.watchlists)
       if let slug { watchlistData.selectedGroupSlug = slug }
       watchlistsPath = []
       showsWatchlistChooser = false
       analysisPresentation = nil
       openToken(coinId, groupSlug: slug)
     case .watchlists(let segment, let slug):
-      tab = .watchlists
+      tab = scope.resolved(.watchlists)
       watchlistsPath = []
       analysisPresentation = nil
       tokenPresentation = nil
@@ -134,7 +149,7 @@ final class AppRouter {
 
   func resetAll() {
     overviewPath = []; watchlistsPath = []; comparePath = []; screenerPath = []; searchPath = []
-    sheet = nil; tokenPresentation = nil; analysisPresentation = nil; sheetAfterPageDismissal = nil; pendingScreenerLink = nil; tab = .watchlists
+    sheet = nil; tokenPresentation = nil; analysisPresentation = nil; sheetAfterPageDismissal = nil; pendingScreenerLink = nil; tab = scope.resolved(.watchlists)
     showsWatchlistChooser = true
   }
 }

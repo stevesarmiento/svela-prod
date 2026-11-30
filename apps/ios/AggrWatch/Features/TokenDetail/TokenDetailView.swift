@@ -12,8 +12,13 @@ struct TokenDetailView: View {
   var onClose: (() -> Void)? = nil
   var onArtworkChange: ((TokenPageArtwork) -> Void)? = nil
   @Environment(AppEnvironment.self) private var env
-  @State private var store: TokenChartStore?
+  /// Created with the first body, not in `.task`: the store seeds itself from the cache, so a
+  /// chart that is already known is in the page's first frame.
+  @State private var storeBox = TokenChartStoreBox()
   @State private var scale: TimeScale = .d1
+  @State private var section: TokenSection = .indicators
+  @AppStorage("token.chartStyle") private var chartStyleRaw = PriceChartStyle.line.rawValue
+  @State private var showsChartOptions = false
   @State private var chrome = TokenPageChrome()
   @ScaledMetric(relativeTo: .title) private var headerHeight = 154.0
   @Environment(\.dismiss) private var dismiss
@@ -28,17 +33,28 @@ struct TokenDetailView: View {
     #endif
   }
 
+  private var chartStyle: Binding<PriceChartStyle> {
+    Binding(get: { PriceChartStyle(rawValue: chartStyleRaw) ?? .line }, set: { chartStyleRaw = $0.rawValue })
+  }
+
   var body: some View {
-    let quote = store?.quote ?? env.watchlistData.quote(coinId)
+    let resolved = storeBox.store(coinId: coinId, env: env, scale: scale)
+    let store: TokenChartStore? = resolved
+    let quote = resolved.quote ?? env.watchlistData.quote(coinId)
     GeometryReader { pageGeometry in
       ScrollView {
         VStack(spacing: 20) {
           Color.clear.frame(height: headerHeight - 16)
           if let store {
-            PriceChartCard(store: store, scale: $scale, chrome: chrome)
-            MarketMetricsGrid(quote: quote, alignedPrice: store.alignedPrice, dailyOhlcv: store.dailyOhlcv, isPending: store.isLoading)
-              .equatable()
-            TokenIndicatorsSection(store: store, coinId: coinId, quote: quote)
+            PriceChartCard(store: store, scale: $scale, style: chartStyle.wrappedValue, chrome: chrome)
+            TokenSectionTabs(selection: $section)
+            switch section {
+            case .indicators:
+              TokenIndicatorsSection(store: store, coinId: coinId, quote: quote)
+            case .marketStats:
+              MarketMetricsGrid(quote: quote, alignedPrice: store.alignedPrice, dailyOhlcv: store.dailyOhlcv, isPending: store.isLoading)
+                .equatable()
+            }
           } else {
             RingLoader(size: .large).padding(.top, 80)
           }
@@ -46,6 +62,27 @@ struct TokenDetailView: View {
         .padding(16)
         .padding(.bottom, 32)
       }
+      // The charts in the content are UIKit views and composite above anything the header
+      // draws, so the content fades itself out under the compact header instead.
+      .mask {
+        // The same band as the header's tint, in the scroll view's own coordinates.
+        let textScale = headerHeight / 154
+        let dimmed = Color.black.opacity(1 - 0.85 * chrome.headerProgress)
+        VStack(spacing: 0) {
+          LinearGradient(stops: [.init(color: dimmed, location: 0), .init(color: dimmed, location: 84 / 110),
+                                 .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom)
+            .frame(height: 110 * textScale)
+          Color.black
+        }
+      }
+      // The range and chart style open from the filter icon beside the section tabs.
+      .glassOptionsPanel(isPresented: $showsChartOptions, isActive: chartStyle.wrappedValue != .line,
+                         accessibilityLabel: "Chart options",
+                         accessibilityValue: "\(scale.label), \(chartStyle.wrappedValue.title)",
+                         accessibilityID: "token-chart-options") { dismiss in
+        TokenChartOptionsPanel(timeScale: $scale, style: chartStyle, dismiss: dismiss)
+      }
+      .onScrollPhaseChange { _, phase in if phase != .idle { showsChartOptions = false } }
       .onScrollGeometryChange(for: CGFloat.self) { geometry in
         max(0, geometry.contentOffset.y + geometry.contentInsets.top)
       } action: { _, offset in
@@ -80,22 +117,22 @@ struct TokenDetailView: View {
         if let feed { MarketFeedSheet(store: feed, displayName: LogoOverrides.cleanTokenName(quote?.name ?? coinId)) }
       }
       .task(id: "\(coinId)|\(env.isSceneActive)|\(env.foregroundRevision)") {
+        Perf.mark("token-task-start")
         guard env.isSceneActive else { store?.stop(); feed?.stop(); return }
-        let s = store ?? TokenChartStore(coinId: coinId, market: env.market, cache: env.queryCache, initialQuote: env.watchlistData.quote(coinId))
-        store = s
+        let s = resolved
         s.start(scale: scale)
-        env.realtime.subscribe(coingeckoId: coinId, symbol: s.quote?.symbol)
+        env.realtime.subscribe(coingeckoId: coinId, symbol: s.quote?.symbol, referencePriceUsd: s.quote?.currentPrice)
         let environment = env
         let f = feed ?? MarketFeedStore(coinId: coinId, news: env.news, canMutate: { [weak environment] in environment?.isReadyForUserData ?? false })
         feed = f
         f.start()
       }
       .onChange(of: scale) { _, next in store?.setScale(next) }
-      .onChange(of: store?.quote?.symbol) { previous, sym in
-        // Curated coins stream by feed id and never need the symbol; everyone else resubscribes
-        // only once, when the symbol first arrives, so an established stream is not torn down.
-        guard env.isSceneActive, previous == nil, let sym, PythHermes.feedId(forCoingeckoId: coinId) == nil else { return }
-        env.realtime.unsubscribe(coingeckoId: coinId); env.realtime.subscribe(coingeckoId: coinId, symbol: sym)
+      .onChange(of: LiveQuoteKey(symbol: store?.quote?.symbol, price: store?.quote?.currentPrice)) { _, next in
+        // The ticker finds the feed and the quote vouches for its price; both arrive with the
+        // quote and the stream is updated in place, never torn down.
+        guard env.isSceneActive, next.symbol != nil else { return }
+        env.realtime.subscribe(coingeckoId: coinId, symbol: next.symbol, referencePriceUsd: next.price)
       }
       .onDisappear {
         store?.stop()
@@ -104,6 +141,24 @@ struct TokenDetailView: View {
       }
     }
   }
+}
+
+/// Holds the page's chart store from its first body onward. A plain reference: creating the
+/// store is not a state change, and nothing observes the box itself.
+@MainActor private final class TokenChartStoreBox {
+  private var held: TokenChartStore?
+  func store(coinId: String, env: AppEnvironment, scale: TimeScale) -> TokenChartStore {
+    if let held, held.coinId == coinId { return held }
+    let created = TokenChartStore(coinId: coinId, market: env.market, cache: env.queryCache,
+                                  initialQuote: env.watchlistData.quote(coinId), scale: scale)
+    held = created
+    return created
+  }
+}
+
+private struct LiveQuoteKey: Equatable {
+  let symbol: String?
+  let price: Double?
 }
 
 /// The 260pt blurred logo glow, keyed by artwork so quote polls never re-evaluate the blur.
@@ -159,12 +214,14 @@ private struct TokenPageHeader: View {
       let textX = 20 + 58 * p
       let available = max(0, width - textX - (20 + 100 * p))
       ZStack(alignment: .topLeading) {
-        // Tint the existing blurred backdrop without the gray lift of a system material.
-        Rectangle().fill(Color.black.opacity(0.8))
-          .frame(width: width, height: 110 * textScale + topInset)
-          .mask(LinearGradient(stops: [.init(color: .black, location: 0),
-                                       .init(color: .black, location: (topInset + 84 * textScale) / (topInset + 110 * textScale)),
+        // Tint the existing blurred backdrop without the gray lift of a system material. A UIKit
+        // layer, because the charts scrolling underneath are UIKit views and would otherwise
+        // composite above a SwiftUI-drawn fill.
+        Rectangle()
+          .fill(LinearGradient(stops: [.init(color: .black.opacity(0.8), location: 0),
+                                       .init(color: .black.opacity(0.8), location: (topInset + 84 * textScale) / (topInset + 110 * textScale)),
                                        .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+          .frame(width: width, height: 110 * textScale + topInset)
           .offset(y: -topInset)
           .opacity(progress)
           .allowsHitTesting(false)
@@ -201,6 +258,15 @@ private struct TokenPageHeader: View {
           .offset(x: textX, y: (100 * (1 - p) + 48 * p) * textScale)
           .allowsHitTesting(false)
 
+        // Compact, the range's price line stands where the actions were.
+        TokenHeaderSparkline(coinId: coinId, store: store, chrome: chrome, scale: scale)
+          .frame(width: 96, height: 32)
+          .frame(height: Theme.hitTarget)
+          .opacity(p)
+          .allowsHitTesting(false)
+          .frame(width: width - 32, alignment: .trailing)
+          .offset(x: 16, y: 8)
+
         HStack(spacing: 0) {
           WatchlistToggleButton(coinId: coinId, groupSlug: groupSlug)
             .frame(width: Theme.hitTarget, height: Theme.hitTarget)
@@ -221,6 +287,8 @@ private struct TokenPageHeader: View {
         .buttonStyle(.plain)
         .tint(.white)
         .foregroundStyle(.white)
+        .opacity(1 - p)
+        .allowsHitTesting(p < 0.5)
         .frame(width: width - 32, alignment: .trailing)
         .offset(x: 16, y: 8)
       }
@@ -289,18 +357,14 @@ private struct TokenHeaderPrice: View {
   let chrome: TokenPageChrome
   let scale: TimeScale
   @Environment(AppEnvironment.self) private var env
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @ScaledMetric(relativeTo: .title) private var priceSize = 36.0
 
   var body: some View {
     let readout = TokenHeaderReadout.resolve(coinId: coinId, store: store, chrome: chrome, scale: scale, env: env)
     let price = readout.price
-    // Digits roll on live ticks; instant swaps while scrubbing (gesture-rate updates would
-    // otherwise live in a mid-roll smear).
+    // The price simply changes, live or scrubbed: no digit animation.
     Text(StyledUsd.price(price))
       .font(.number(size: priceSize))
-      .contentTransition(.numericText(value: price ?? 0))
-      .animation(readout.isScrubbing ? nil : Motion.animation(Motion.numeric, reduceMotion: reduceMotion), value: price)
       .lineLimit(1)
       .accessibilityLabel("\(readout.name) price")
       .accessibilityValue(price.map { UsdFormat.price($0) } ?? "Unavailable")
@@ -324,11 +388,121 @@ private struct TokenHeaderChangeRow: View {
         .lineLimit(1).minimumScaleFactor(0.7)
         .accessibilityIdentifier("token-header-dollar-change")
       PercentBadge(pct: readout.change)
-      Text(readout.periodLabel)
-        .font(.system(.caption, design: .rounded))
-        .foregroundStyle(.secondary)
-        .lineLimit(1).minimumScaleFactor(0.6).layoutPriority(-1)
-        .accessibilityIdentifier("token-header-period")
+    }
+    .accessibilityElement(children: .combine)
+    .accessibilityValue(readout.periodLabel)
+  }
+}
+
+/// The visible range's price line, tinted by its change, for the compact header.
+private struct TokenHeaderSparkline: View {
+  let coinId: String
+  let store: TokenChartStore?
+  let chrome: TokenPageChrome
+  let scale: TimeScale
+  @Environment(AppEnvironment.self) private var env
+
+  var body: some View {
+    let readout = TokenHeaderReadout.resolve(coinId: coinId, store: store, chrome: chrome, scale: scale, env: env)
+    let points = store?.priceWindow.points ?? []
+    // Drawn with SwiftUI rather than the chart engine: it is tiny, never animates, and must sit
+    // with the header's text above the UIKit charts scrolling underneath.
+    StaticSparkline(points: points, color: Color.change(readout.change))
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("Price chart")
+    .accessibilityIdentifier("token-header-chart")
+  }
+}
+
+/// A plain polyline through the points, scaled to its frame.
+private struct StaticSparkline: View, Equatable {
+  let points: [TimePoint]
+  let color: Color
+
+  var body: some View {
+    Canvas { context, size in
+      guard points.count >= 2, let minValue = points.map(\.value).min(), let maxValue = points.map(\.value).max() else { return }
+      let span = max(maxValue - minValue, maxValue * 1e-6, 1e-9)
+      let inset: CGFloat = 1.5
+      var path = Path()
+      for (index, point) in points.enumerated() {
+        let x = inset + (size.width - 2 * inset) * CGFloat(index) / CGFloat(points.count - 1)
+        let y = inset + (size.height - 2 * inset) * CGFloat(1 - (point.value - minValue) / span)
+        if index == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
+      }
+      context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+    }
+  }
+}
+
+/// What sits under the chart.
+enum TokenSection: String, CaseIterable, Identifiable {
+  case indicators, marketStats
+  var id: String { rawValue }
+  var title: String {
+    switch self {
+    case .indicators: "Indicators"
+    case .marketStats: "Market Stats"
+    }
+  }
+}
+
+/// Two titles over a hairline, the chosen one in full strength (the wallet app's Tokens | Collectibles),
+/// with the chart options trigger's slot opposite them.
+struct TokenSectionTabs: View {
+  @Binding var selection: TokenSection
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    VStack(spacing: 8) {
+      HStack(spacing: 18) {
+        ForEach(TokenSection.allCases) { section in
+          let selected = section == selection
+          Button {
+            guard !selected else { return }
+            Haptics.selection()
+            withAnimation(Motion.animation(Motion.ui, reduceMotion: reduceMotion)) { selection = section }
+          } label: {
+            Text(section.title)
+              .font(.system(.headline, design: .rounded, weight: .semibold))
+              .foregroundStyle(selected ? .primary : .secondary)
+              .contentShape(.rect)
+          }
+          .buttonStyle(.plain)
+          .accessibilityAddTraits(selected ? [.isSelected] : [])
+          .accessibilityIdentifier("token-section-\(section.rawValue)")
+        }
+        Spacer(minLength: 0)
+        GlassOptionsSlot()
+      }
+      Rectangle().fill(Theme.border).frame(height: 1)
+    }
+    .padding(.horizontal, 4)
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel("Token sections")
+  }
+}
+
+/// The range pills over the chart style list. A range keeps the panel open; a style closes it.
+private struct TokenChartOptionsPanel: View {
+  let timeScale: Binding<TimeScale>
+  let style: Binding<PriceChartStyle>
+  let dismiss: () -> Void
+
+  var body: some View {
+    VStack(spacing: 0) {
+      RangePillsRow(scales: TimeScale.tokenScales, timeScale: timeScale)
+      Divider()
+      VStack(spacing: 0) {
+        ForEach(PriceChartStyle.allCases) { option in
+          OptionsPanelRow(title: option.title, systemImage: option.systemImage, selected: style.wrappedValue == option) {
+            style.wrappedValue = option
+            Haptics.selection()
+            dismiss()
+          }
+        }
+      }
+      .padding(.vertical, 6)
     }
   }
 }

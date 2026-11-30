@@ -2,15 +2,11 @@ import AggrAPI
 import AggrCore
 import SwiftUI
 
-/// Create / edit watchlist group: live preview card + editor panel
-/// (`create-watchlist.tsx`, `watchlists-grid.tsx` EditWatchlistDialog, `watchlist-group-editor-panel.tsx`).
+/// Edit a watchlist group: live preview card + editor panel
+/// (`watchlists-grid.tsx` EditWatchlistDialog, `watchlist-group-editor-panel.tsx`).
+/// Creating one is `WatchlistSetupFlow`.
 struct GroupEditorSheet: View {
-  enum Mode: Hashable {
-    case create
-    case edit(WatchlistGroup)
-  }
-
-  let mode: Mode
+  let group: WatchlistGroup
   @Environment(AppEnvironment.self) private var env
   @Environment(\.dismiss) private var dismiss
 
@@ -21,31 +17,15 @@ struct GroupEditorSheet: View {
   @State private var showIconPicker = false
   @State private var isSaving = false
 
-  init(mode: Mode) {
-    self.mode = mode
-    switch mode {
-    case .create:
-      _name = State(initialValue: "")
-      _icon = State(initialValue: WatchlistGroupIcons.defaultKey)
-      _color = State(initialValue: ColorThemes.defaultKey)
-    case .edit(let g):
-      _name = State(initialValue: g.name)
-      _icon = State(initialValue: g.icon ?? WatchlistGroupIcons.defaultKey)
-      _color = State(initialValue: g.color ?? ColorThemes.defaultKey)
-    }
+  init(group: WatchlistGroup) {
+    self.group = group
+    _name = State(initialValue: group.name)
+    _icon = State(initialValue: group.icon ?? WatchlistGroupIcons.defaultKey)
+    _color = State(initialValue: group.color ?? ColorThemes.defaultKey)
   }
 
   private var previewCoins: [CoinQuote] {
-    switch mode {
-    case .create:
-      return [
-        CoinQuote(id: "bitcoin", name: "Bitcoin", symbol: "BTC", image: "https://coin-images.coingecko.com/coins/images/1/large/bitcoin.png", marketCapRank: 1, currentPrice: 43250.32, priceChangePercentage24h: 2.47),
-        CoinQuote(id: "ethereum", name: "Ethereum", symbol: "ETH", image: "https://coin-images.coingecko.com/coins/images/279/large/ethereum.png", marketCapRank: 2, currentPrice: 2650.85, priceChangePercentage24h: -1.23),
-        CoinQuote(id: "solana", name: "Solana", symbol: "SOL", image: "https://coin-images.coingecko.com/coins/images/4128/large/solana.png", marketCapRank: 5, currentPrice: 98.45, priceChangePercentage24h: 4.82),
-      ]
-    case .edit(let g):
-      return env.watchlistData.coinIds(in: g).compactMap { env.watchlistData.quote($0) }
-    }
+    env.watchlistData.coinIds(in: group).compactMap { env.watchlistData.quote($0) }
   }
 
   var body: some View {
@@ -62,7 +42,7 @@ struct GroupEditorSheet: View {
         }
         .padding(20)
       }
-      .navigationTitle(showIconPicker ? "Choose icon" : (isCreate ? "New Watchlist" : "Edit Watchlist"))
+      .navigationTitle(showIconPicker ? "Choose icon" : "Edit Watchlist")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
@@ -73,7 +53,7 @@ struct GroupEditorSheet: View {
           }
         }
         ToolbarItem(placement: .confirmationAction) {
-          Button(isCreate ? "Create" : "Save") { Task { await submit() } }
+          Button("Save") { Task { await submit() } }
             .disabled(isSaving || showIconPicker)
         }
       }
@@ -82,19 +62,13 @@ struct GroupEditorSheet: View {
     .presentationBackground(.thinMaterial)
   }
 
-  private var isCreate: Bool { if case .create = mode { true } else { false } }
-
   private var previewCard: some View {
     let coins = previewCoins
-    let agg: (Double, Bool)? = {
-      if case .edit(let g) = mode { return env.watchlistData.aggregateChange1d(for: g) }
-      return (1.83, false)
-    }()
     return WatchlistCardView(
-      name: name.isEmpty ? "New Watchlist" : name, icon: icon, color: color,
+      name: name.isEmpty ? group.name : name, icon: icon, color: color,
       coins: coins, coinsCount: coins.count,
-      aggregate: { if case .edit(let g) = mode { return env.watchlistData.aggregate1dByGroup[g.id] ?? [] }; return [] }(),
-      aggregateChange: agg
+      aggregate: env.watchlistData.aggregate1dByGroup[group.id] ?? [],
+      aggregateChange: env.watchlistData.aggregateChange1d(for: group)
     )
   }
 
@@ -128,28 +102,18 @@ struct GroupEditorSheet: View {
     isSaving = true
     defer { isSaving = false }
     do {
-      switch mode {
-      case .create:
-        _ = try await env.watchlistData.createGroup(name: trimmed, icon: icon, color: color)
-        Haptics.success()
-        env.toasts.success("Watchlist created successfully")
-      case .edit(let g):
-        try await env.watchlistData.updateGroup(g, name: trimmed, icon: icon, color: color)
-        Haptics.success()
-        env.toasts.success("Watchlist updated")
-      }
+      try await env.watchlistData.updateGroup(group, name: trimmed, icon: icon, color: color)
+      Haptics.success()
+      env.toasts.success("Watchlist updated")
       dismiss()
     } catch {
-      env.toasts.error(isCreate ? "Failed to create watchlist" : "Failed to update watchlist", error.localizedDescription)
+      env.toasts.error("Failed to update watchlist", error.localizedDescription)
     }
   }
 }
 
 #if DEBUG
-#Preview("Create watchlist") {
-  PreviewHost(navigation: false) { _ in GroupEditorSheet(mode: .create) }
-}
 #Preview("Edit watchlist") {
-  PreviewHost(navigation: false) { _ in GroupEditorSheet(mode: .edit(PreviewFixtures.group)) }
+  PreviewHost(navigation: false) { _ in GroupEditorSheet(group: PreviewFixtures.group) }
 }
 #endif

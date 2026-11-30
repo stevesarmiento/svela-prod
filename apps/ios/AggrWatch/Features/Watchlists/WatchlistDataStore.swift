@@ -53,6 +53,11 @@ final class WatchlistDataStore {
   private var quotesRefreshTask: Task<Void, Never>?
   private var subscriptionGeneration = 0
   private var aggregateRequestID = UUID()
+  /// The signed-in user whose launch snapshot this store reads and writes; nil keeps it off
+  /// (signed out, previews).
+  @ObservationIgnored var snapshotUserId: String?
+  @ObservationIgnored private var snapshotSaveTask: Task<Void, Never>?
+  @ObservationIgnored private var lastSavedSnapshot: WatchlistSnapshot?
 
   init(repository: WatchlistRepository, market: MarketAPI, cache: QueryCache) {
     self.repository = repository
@@ -126,6 +131,7 @@ final class WatchlistDataStore {
 
   func start() {
     guard bootstrapTask == nil else { return }
+    seedFromSnapshot()
     subscriptionGeneration += 1
     let generation = subscriptionGeneration
     bootstrapError = nil
@@ -141,6 +147,7 @@ final class WatchlistDataStore {
           if self.bootstrapError != nil { self.bootstrapError = nil }
           self.reconcileSelection()
           self.onCoinSetChanged()
+          self.scheduleSnapshotSave()
         }
       } catch is CancellationError {
       } catch {
@@ -148,6 +155,32 @@ final class WatchlistDataStore {
       }
     }
     startQuotesPolling()
+  }
+
+  /// First start of a session: paint the last launch's watchlists and quotes while the
+  /// subscription and the quotes request are still on their way.
+  private func seedFromSnapshot() {
+    guard !hasLoadedBootstrap, let userId = snapshotUserId, let snapshot = WatchlistSnapshot.load(userId: userId) else { return }
+    lastSavedSnapshot = snapshot
+    bootstrap = snapshot.bootstrap
+    hasLoadedBootstrap = true
+    publishQuotes(snapshot.quotes)
+    reconcileSelection()
+  }
+
+  /// Saves what is on screen for the next launch, off the main thread, once things settle.
+  private func scheduleSnapshotSave() {
+    guard let userId = snapshotUserId, hasLoadedBootstrap else { return }
+    snapshotSaveTask?.cancel()
+    snapshotSaveTask = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(2))
+      guard let self, !Task.isCancelled, self.snapshotUserId == userId else { return }
+      let ids = Set(self.bootstrap.allCoinIds)
+      let snapshot = WatchlistSnapshot(userId: userId, bootstrap: self.bootstrap, quotes: self.quotesSnapshot.filter { ids.contains($0.key) })
+      guard snapshot != self.lastSavedSnapshot else { return }
+      self.lastSavedSnapshot = snapshot
+      Task.detached(priority: .utility) { snapshot.save() }
+    }
   }
 
   func pause() {
@@ -163,6 +196,8 @@ final class WatchlistDataStore {
 
   func stop() {
     pause()
+    snapshotSaveTask?.cancel(); snapshotSaveTask = nil
+    lastSavedSnapshot = nil
     if bootstrap != .empty { bootstrap = .empty }
     if hasLoadedBootstrap { hasLoadedBootstrap = false }
     publishQuotes([:])
@@ -234,6 +269,7 @@ final class WatchlistDataStore {
       guard !Task.isCancelled, generation == subscriptionGeneration else { return }
       mergeQuotes(merged)
       quotesUpdatedAt = Date()
+      scheduleSnapshotSave()
       if quotesError != nil { quotesError = nil }
     } catch is CancellationError {
     } catch {
@@ -381,6 +417,15 @@ final class WatchlistDataStore {
   /// Shared market-chart entry: the token page, Compare, Overview and the watchlist aggregates all
   /// read `("market-chart", id, days)`, so a batch fetch here pre-warms every other surface.
   nonisolated static func chartKey(_ id: String, days: String) -> QueryCache.Key { .init("market-chart", id, days) }
+
+  /// Warms the 1D chart for the first batch of coins (one request; cached entries are skipped).
+  static func prefetchDayCharts(ids: [String], market: MarketAPI, cache: QueryCache) {
+    let batch = Array(ids.prefix(MarketAPI.marketChartBatchLimit))
+    guard !batch.isEmpty else { return }
+    Task(priority: .utility) {
+      _ = await fetchMarketChartSeries(ids: batch, days: TimeScale.d1.tokenChartDaysParam, market: market, cache: cache, force: false)
+    }
+  }
 
   /// Batch responses are cached only long enough to dedupe simultaneous callers (Compare and the
   /// watchlist grid starting together); the durable entries are the per-coin ones seeded from them.

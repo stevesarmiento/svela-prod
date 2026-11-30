@@ -29,6 +29,7 @@ final class AppEnvironment {
   var isSceneActive = true
   var foregroundRevision = 0
   private var activeUserId: String?
+  @ObservationIgnored private var needsForegroundRefresh = true
   #if DEBUG
   /// DEBUG only: skip Clerk sign-in to exercise public data (search, token pages, screener browse).
   var debugBypassAuth = false
@@ -48,7 +49,7 @@ final class AppEnvironment {
     self.toasts = ToastCenter()
     self.router = AppRouter()
     self.watchlistData = WatchlistDataStore(repository: watchlists, market: market, cache: queryCache)
-    self.realtime = RealtimePriceCoordinator(convex: self.convex)
+    self.realtime = RealtimePriceCoordinator(source: PythProAPI(client: self.apiClient), convex: self.convex)
     self.overview = OverviewRepository(convex: self.convex)
     self.screener = ScreenerAPI(client: self.apiClient)
     self.selection = SelectionStore()
@@ -100,20 +101,30 @@ final class AppEnvironment {
     router.handle(link, watchlistData: watchlistData)
   }
 
+  /// The scene became active. The first activation after launch and any return from the
+  /// background refresh; coming back from `.inactive` has nothing to catch up on.
+  func handleActive() async {
+    guard needsForegroundRefresh else { return }
+    needsForegroundRefresh = false
+    await handleForeground()
+  }
+
   func handleForeground() async {
     isSceneActive = true
     #if DEBUG
     if convex.isPreview { return }
     #endif
     foregroundRevision += 1
+    realtime.resume()
     await convex.refreshAuthNow()
     await userBootstrap.bootstrapIfNeeded()
   }
 
   func handleBackground() {
+    needsForegroundRefresh = true
     isSceneActive = false
     watchlistData.pause()
-    realtime.stopAll()
+    realtime.suspend()
   }
 
   func retryUserData() async {
@@ -134,6 +145,7 @@ final class AppEnvironment {
     activeUserId = userID
     userBootstrap.reset()
     watchlistData.stop()
+    watchlistData.snapshotUserId = userID
     realtime.stopAll()
     if hadUser {
       router.resetAll()
@@ -151,6 +163,7 @@ final class AppEnvironment {
       return false
     }
     await synchronizeUserSession()
+    WatchlistSnapshot.removeAll()
     return true
   }
 }

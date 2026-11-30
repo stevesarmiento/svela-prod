@@ -17,18 +17,7 @@ struct RootView: View {
       } else if clerk.user == nil && !bypass {
         LoginView()
       } else if !bypass && !env.isReadyForUserData {
-        VStack(spacing: 16) {
-          if let error = env.userBootstrap.lastError {
-            ContentUnavailableView("Couldn’t load your account", systemImage: "exclamationmark.triangle", description: Text(error))
-          } else {
-            RingLoader("Connecting your account…")
-          }
-          Button("Retry") { Task { await env.retryUserData() } }
-            .buttonStyle(.glassProminent)
-            .disabled(env.userBootstrap.isLoading)
-          Button("Sign out") { Task { _ = await env.signOut() } }
-            .buttonStyle(.glass)
-        }
+        ConnectingAccountView()
       } else {
         MainTabView()
           .environment(env.toasts)
@@ -57,6 +46,44 @@ struct RootView: View {
   private struct BootstrapKey: Equatable {
     var userId: String?
     var convexStatus: ConvexAuthStatus
+  }
+}
+
+/// The moment between a restored session and its data. Every cold start passes through here, so
+/// it is only a loader: the ways out (retry, sign out) appear when the connection has failed or
+/// has taken long enough that something is probably wrong.
+private struct ConnectingAccountView: View {
+  @Environment(AppEnvironment.self) private var env
+  @State private var isSlow = false
+
+  var body: some View {
+    let error = env.userBootstrap.lastError
+    VStack(spacing: 16) {
+      if let error {
+        ContentUnavailableView("Couldn’t load your account", systemImage: "exclamationmark.triangle", description: Text(error))
+      } else {
+        RingLoader("Connecting your account…")
+      }
+      if error != nil || isSlow {
+        Button { Task { await env.retryUserData() } } label: {
+          // The prominent style fills with the accent, which is white: the label must be dark.
+          Text("Retry").foregroundStyle(.black)
+        }
+          .buttonStyle(.glassProminent)
+          .disabled(env.userBootstrap.isLoading)
+          .transition(.opacity)
+        Button("Sign out") { Task { _ = await env.signOut() } }
+          .buttonStyle(.glass)
+          .transition(.opacity)
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(Theme.background)
+    .animation(.easeOut(duration: 0.2), value: error != nil || isSlow)
+    .task {
+      try? await Task.sleep(for: .seconds(6))
+      if !Task.isCancelled { isSlow = true }
+    }
   }
 }
 

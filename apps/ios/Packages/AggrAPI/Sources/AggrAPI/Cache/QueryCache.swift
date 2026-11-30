@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Bounded cache with expiring entries and shared, cancellation-aware requests.
 ///
@@ -25,8 +26,19 @@ public actor QueryCache {
   private var inflight: [Key: Flight] = [:]
   private let clock = ContinuousClock()
   private let maxEntries: Int
+  /// The same values as `entries`, readable without an actor hop: a screen that is about to
+  /// appear can paint what is already known in its first frame, then revalidate through `fetch`.
+  private nonisolated let mirror = OSAllocatedUnfairLock<[Key: any Sendable]>(initialState: [:])
 
-  public init(maxEntries: Int = 256) { self.maxEntries = max(1, maxEntries) }
+  /// A token page charts three ranges per coin on top of the shared quote and series entries, so
+  /// the cap leaves room for a hundred-coin account without thrashing.
+  public init(maxEntries: Int = 1024) { self.maxEntries = max(1, maxEntries) }
+
+  /// The cached value of any age, synchronously. For first-frame paint only: it does not check
+  /// freshness or expiry beyond what the last actor-side read or insert enforced.
+  public nonisolated func peekNow<T: Sendable>(_ key: Key, as: T.Type = T.self) -> T? {
+    mirror.withLock { $0[key] as? T }
+  }
 
   /// Returns the cached value while it is fresh, otherwise runs (or joins) one fetch for the key.
   /// With `staleWhileRevalidate`, a stale-but-not-expired value is returned immediately and the
@@ -128,12 +140,13 @@ public actor QueryCache {
 
   public func invalidate(prefix: [String]) {
     for key in Set(entries.keys).union(inflight.keys) where Array(key.parts.prefix(prefix.count)) == prefix {
-      entries[key] = nil; cancelFlight(key)
+      drop(key); cancelFlight(key)
     }
   }
 
   public func removeAll() {
     entries.removeAll()
+    mirror.withLock { $0.removeAll() }
     for key in Array(inflight.keys) { cancelFlight(key) }
   }
 
@@ -149,7 +162,7 @@ public actor QueryCache {
   private func live<T: Sendable>(_ key: Key) -> T? {
     guard var entry = entries[key] else { return nil }
     let now = clock.now
-    guard entry.expiresAt > now else { entries[key] = nil; return nil }
+    guard entry.expiresAt > now else { drop(key); return nil }
     guard let value = entry.value as? T else { return nil }
     entry.lastAccess = now; entries[key] = entry
     return value
@@ -158,17 +171,24 @@ public actor QueryCache {
   private func insert(_ key: Key, value: any Sendable, policy: QueryPolicy) {
     let now = clock.now
     entries[key] = Entry(value: value, fetchedAt: now, expiresAt: now + policy.gcTime, lastAccess: now)
+    mirror.withLock { $0[key] = value }
     if entries.count > maxEntries { evict() }
+  }
+
+  private func drop(_ key: Key) {
+    entries[key] = nil
+    mirror.withLock { $0[key] = nil }
   }
 
   /// Over capacity: drop expired entries first, then the least recently used until within cap.
   private func evict() {
     let now = clock.now
-    for (key, entry) in entries where entry.expiresAt <= now { entries[key] = nil }
-    let overflow = entries.count - maxEntries
-    guard overflow > 0 else { return }
+    for (key, entry) in entries where entry.expiresAt <= now { drop(key) }
+    guard entries.count > maxEntries else { return }
+    // Trim a tenth below the cap, so a full cache sorts once per many inserts, not on every one.
+    let overflow = entries.count - (maxEntries - maxEntries / 10)
     var ranked = entries.map { ($0.key, $0.value.lastAccess) }
     ranked.sort { $0.1 < $1.1 }
-    for (key, _) in ranked.prefix(overflow) { entries[key] = nil }
+    for (key, _) in ranked.prefix(overflow) { drop(key) }
   }
 }

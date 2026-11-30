@@ -42,6 +42,12 @@ public final class LivelineChartView: UIView, @preconcurrency AXChart {
   private let renderBuffer = LivelineRenderBuffer()
   private let pulseLayers = LivelinePulseLayers()
   private var displayLink: CADisplayLink?
+  #if DEBUG
+  private var perfLastKey = ""
+  private var perfRenders = 0
+  private var perfRenderWindow: CFTimeInterval = 0
+  private static let perfLogging = ProcessInfo.processInfo.arguments.contains { $0 == "--perf-log" || $0 == "--perf-auto" }
+  #endif
   private var active = true
   private var frameDelta = 16.67
   private var lastTimestamp: CFTimeInterval?
@@ -219,6 +225,21 @@ public final class LivelineChartView: UIView, @preconcurrency AXChart {
     ctx.restoreGState()
     layer.contentsScale = scale
     layer.contents = ctx.makeImage()
+    #if DEBUG
+    if Self.perfLogging {
+      perfRenders += 1
+      let now = CACurrentMediaTime()
+      if now - perfRenderWindow >= 1 {
+        if perfRenders > 2 { NSLog("PERF liveline-renders id=%@ n=%d animating=%d settle=%d", engine.input?.id ?? "-", perfRenders, engine.isAnimating ? 1 : 0, settleFrames) }
+        perfRenders = 0; perfRenderWindow = now
+      }
+    }
+    if Self.perfLogging, !isDecorative, !engine.configuration.compact, let input = engine.input {
+      let n = input.series.first { $0.id == input.primaryID }.map { "\($0.points.count)" } ?? "?"
+      let key = input.id + "|" + n
+      if key != perfLastKey { perfLastKey = key; NSLog("PERF liveline-draw id=%@ points=%@ w=%.0f t=%.1f", input.id, n, Double(bounds.width), Date().timeIntervalSince1970 * 1000) }
+    }
+    #endif
     // Next frame draws into the other buffer so this image is never copied out from under the layer.
     renderBuffer.swap()
     // Sublayers (pulse rings, promoted comparison lines) composite above the bitmap.

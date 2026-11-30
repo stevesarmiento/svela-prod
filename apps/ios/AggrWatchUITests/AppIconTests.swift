@@ -3,7 +3,7 @@ import XCTest
 final class AppIconTests: XCTestCase {
   @MainActor func testPickerShowsAllThreeIcons() {
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation"]
     app.launch()
     openPicker(app)
     for name in ["AppIcon", "aggr-blueprint", "aggr-testflight"] {
@@ -18,7 +18,7 @@ final class AppIconTests: XCTestCase {
   @MainActor func testSettingsChangesRealIconAndRestoresDefault() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["--preview-fixtures"]
+    app.launchArguments = ["--preview-fixtures", "--full-navigation"]
     app.launch()
     openPicker(app)
     try select("aggr-blueprint", in: app)

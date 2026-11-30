@@ -20,7 +20,7 @@ import UIKit
   let env = PreviewData.environment()
   let slug = PreviewFixtures.group.slug
   env.router.handle(.token(coinId: "bitcoin", groupSlug: slug), watchlistData: env.watchlistData)
-  #expect(env.router.tab == .watchlists)
+  #expect(env.router.tab == env.router.scope.resolved(.watchlists))
   #expect(!env.router.showsWatchlistChooser)
   #expect(env.router.watchlistsPath.isEmpty)
   #expect(env.router.tokenPresentation?.sourceID == nil)
@@ -48,7 +48,31 @@ import UIKit
   env.router.openToken("bitcoin")
   env.router.handle(.tab(.overview), watchlistData: env.watchlistData)
   #expect(env.router.tokenPresentation == nil)
-  #expect(env.router.tab == .overview)
+  #expect(env.router.tab == env.router.scope.resolved(.overview))
+}
+
+@Test @MainActor func reducedScopeLandsHiddenTabsOnCompare() {
+  let data = PreviewData.environment().watchlistData
+  let slug = PreviewFixtures.group.slug
+  let reduced = AppRouter(scope: .reduced)
+  #expect(reduced.tab == .compare)
+  reduced.handle(.tab(.overview), watchlistData: data)
+  #expect(reduced.tab == .compare)
+  reduced.tab = .screener
+  reduced.handle(.token(coinId: "bitcoin", groupSlug: slug), watchlistData: data)
+  #expect(reduced.tab == .compare)
+  #expect(reduced.tokenPresentation?.coinId == "bitcoin", "The token page still opens over the fallback tab")
+  reduced.handle(.tab(.screener), watchlistData: data)
+  #expect(reduced.tab == .screener)
+  reduced.resetAll()
+  #expect(reduced.tab == .compare)
+
+  let full = AppRouter(scope: .full)
+  #expect(full.tab == .watchlists)
+  full.handle(.tab(.overview), watchlistData: data)
+  #expect(full.tab == .overview)
+  #expect(!AppScope.reduced.showsCompareChart && AppScope.reduced.compareHostsSettings)
+  #expect(AppScope.full.showsCompareChart && !AppScope.full.compareHostsSettings)
 }
 #endif
 

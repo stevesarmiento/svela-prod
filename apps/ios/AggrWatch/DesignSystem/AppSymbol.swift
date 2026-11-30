@@ -5,7 +5,7 @@ import SwiftUI
 nonisolated enum AppSymbol {
   private static let custom: Set<String> = [
     "ActionAnalyze", "ActionAddToken", "ActionCreateWatchlist", "ActionCollapseWatchlists",
-    "ActionExpandWatchlists", "ActionWatchlists",
+    "ActionExpandWatchlists", "ActionFilter", "ActionWatchlists",
     "NavigationOverview", "NavigationWatchlists", "NavigationCompare", "NavigationScreener", "NavigationSearch",
   ]
 

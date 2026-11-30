@@ -31,6 +31,8 @@ struct LoginView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
+            // The prominent style fills with the accent, which is white: the label must be dark.
+            .foregroundStyle(.black)
           }
           .buttonStyle(.glassProminent)
           .disabled(env.clerkSession.isSigningIn)
