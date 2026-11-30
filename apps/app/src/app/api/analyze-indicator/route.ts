@@ -18,9 +18,9 @@ const MarketContextSchema = z.object({
 })
 
 const TokenSchema = z.object({
-  coinId: z.string(),
-  name: z.string().nullable().optional(),
-  symbol: z.string().nullable().optional(),
+  coinId: z.string().max(100),
+  name: z.string().max(120).nullable().optional(),
+  symbol: z.string().max(40).nullable().optional(),
 })
 
 const MarketVisionSnapshotSchema = z.object({
@@ -99,28 +99,28 @@ const RequestSchema = z.discriminatedUnion("indicatorType", [
   z.object({
     indicatorType: z.literal("marketVision"),
     token: TokenSchema,
-    timeframe: z.string(),
+    timeframe: z.string().max(16),
     marketContext: MarketContextSchema.default({}),
     snapshot: MarketVisionSnapshotSchema,
   }),
   z.object({
     indicatorType: z.literal("bollinger"),
     token: TokenSchema,
-    timeframe: z.string(),
+    timeframe: z.string().max(16),
     marketContext: MarketContextSchema.default({}),
     snapshot: BollingerSnapshotSchema,
   }),
   z.object({
     indicatorType: z.literal("bbwp"),
     token: TokenSchema,
-    timeframe: z.string(),
+    timeframe: z.string().max(16),
     marketContext: MarketContextSchema.default({}),
     snapshot: BBWPSnapshotSchema,
   }),
   z.object({
     indicatorType: z.literal("rsiDivergences"),
     token: TokenSchema,
-    timeframe: z.string(),
+    timeframe: z.string().max(16),
     marketContext: MarketContextSchema.default({}),
     snapshot: RsiDivergencesSnapshotSchema,
   }),

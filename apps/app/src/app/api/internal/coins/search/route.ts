@@ -25,5 +25,5 @@ export const GET = effectRoute(
 
       return NextResponse.json(coins);
     }),
-  { name: "internal-coins-search" },
+  { name: "internal-coins-search", requireAuth: true },
 );

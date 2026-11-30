@@ -10,7 +10,10 @@ export const GET = effectRoute(
       const convex = yield* ConvexService;
 
       const limitParam = req.nextUrl.searchParams.get("limit");
-      const limit = limitParam ? Number(limitParam) : undefined;
+      const parsedLimit = limitParam ? Number(limitParam) : Number.NaN;
+      const limit = Number.isFinite(parsedLimit)
+        ? Math.min(250, Math.max(1, Math.floor(parsedLimit)))
+        : undefined;
 
       const coins = yield* convex.serverQuery(
         api.coins.getTopCoinGeckoCoins,
@@ -20,5 +23,5 @@ export const GET = effectRoute(
 
       return NextResponse.json(coins);
     }),
-  { name: "internal-coins-top" },
+  { name: "internal-coins-top", requireAuth: true },
 );

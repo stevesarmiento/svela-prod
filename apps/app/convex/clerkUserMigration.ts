@@ -1,10 +1,13 @@
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
-import { mutation, query } from "./_generated/server";
+import { internalMutation, internalQuery } from "./_generated/server";
 
 const CONFIRMATION = "MIGRATE_CLERK_USER_IDS";
 
+// These functions are internal: only the Convex CLI or dashboard (deploy-key
+// authenticated) can run them. The secret stays as a second check so a stray
+// `convex run` cannot repoint accounts by accident.
 function requireMigrationSecret(value: string): void {
   const expected = process.env.CLERK_MIGRATION_SECRET?.trim();
   if (!expected) throw new Error("Missing CLERK_MIGRATION_SECRET");
@@ -59,7 +62,7 @@ type MigrationResult = {
   rowsDeleted: number;
 };
 
-export const listUsersForProductionImport = query({
+export const listUsersForProductionImport = internalQuery({
   args: {
     secret: v.string(),
   },
@@ -212,7 +215,7 @@ async function mergeDuplicateTargetUser(
 
 }
 
-export const updateAvatarUrls = mutation({
+export const updateAvatarUrls = internalMutation({
   args: {
     secret: v.string(),
     updates: v.array(
@@ -245,7 +248,7 @@ export const updateAvatarUrls = mutation({
   },
 });
 
-export const linkDevClerkIds = mutation({
+export const linkDevClerkIds = internalMutation({
   args: {
     secret: v.string(),
     apply: v.boolean(),
@@ -337,7 +340,7 @@ export const linkDevClerkIds = mutation({
   },
 });
 
-export const migrateClerkUserIds = mutation({
+export const migrateClerkUserIds = internalMutation({
   args: {
     secret: v.string(),
     apply: v.boolean(),

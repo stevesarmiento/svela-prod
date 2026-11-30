@@ -123,7 +123,7 @@ export const GET = effectRoute(
             "Cache-Control":
               warmupRequested || warming
                 ? "private, no-store"
-                : "public, s-maxage=30, stale-while-revalidate=60",
+                : "private, max-age=30, stale-while-revalidate=60",
           },
         },
       );

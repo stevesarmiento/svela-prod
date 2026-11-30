@@ -8,8 +8,8 @@ import { formatLargeNumber } from '@v1/ui/format-numbers'
 // Enhanced schema to include all indicator data
 export const IndicatorDataSchema = z.object({
   // Basic market data
-  name: z.string(),
-  symbol: z.string(),
+  name: z.string().max(120),
+  symbol: z.string().max(40),
   quote: z.object({
     USD: z.object({
       price: z.number(),
@@ -59,7 +59,7 @@ export const IndicatorDataSchema = z.object({
     position: z.enum(['overbought', 'oversold', 'normal']),
     breachType: z.enum(['upper_breach', 'lower_breach', 'none']).optional(),
     divergence: z.enum(['bullish', 'bearish', 'none']).optional(),
-    trend: z.string().optional(),
+    trend: z.string().max(64).optional(),
     history: z.array(z.number()).optional(),
   }).optional(),
 
@@ -69,7 +69,7 @@ export const IndicatorDataSchema = z.object({
     rsi: z.object({
       value: z.number(),
       signal: z.enum(['overbought', 'oversold', 'neutral']),
-      trend: z.string().optional(),
+      trend: z.string().max(64).optional(),
       history: z.array(z.number()).optional(),
       divergence: z.enum(['bullish', 'bearish', 'none']).optional(),
       // Reverse-RSI trigger prices: next-bar close needed for RSI to print
@@ -77,7 +77,7 @@ export const IndicatorDataSchema = z.object({
       reverseLevels: z.array(z.object({ target: z.number(), price: z.number().nullable() })).optional(),
       // Basis of the reverse levels (e.g. 'close_rsi14') — the displayed RSI
       // value above may use a different source series (hlc3).
-      reverseBasis: z.string().optional(),
+      reverseBasis: z.string().max(64).optional(),
     }).optional(),
 
     mfi: z.object({
@@ -138,7 +138,7 @@ export const IndicatorDataSchema = z.object({
     divergenceSignal: z.boolean().optional(),
   }).optional(),
 
-  timeframe: z.string().optional(), // e.g., "30d", "7d", "1y"
+  timeframe: z.string().max(16).optional(), // e.g., "30d", "7d", "1y"
 })
 
 export type IndicatorData = z.infer<typeof IndicatorDataSchema>

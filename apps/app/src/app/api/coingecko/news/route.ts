@@ -1,14 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { Effect } from "effect";
-import { getRequestIp } from "@/lib/effect/server/route";
+import { isCoinGeckoId } from "@/lib/api/params";
+import { isWithinUserBudget } from "@/lib/api/with-auth-ratelimit";
 import { runServerEffect } from "@/lib/effect/server/runtime";
 import { UpstreamHttp } from "@/lib/effect/server/upstream-http";
 import { env } from "@/env.mjs";
 import { generateText } from "ai";
 import { z } from "zod";
 import { gemini } from "@/lib/gemini";
-import { ratelimit } from "@v1/kv/ratelimit";
 
 export const dynamic = "force-dynamic";
 
@@ -130,12 +130,35 @@ function isSafeHttpUrl(url: string): boolean {
 
   if (u.protocol !== "http:" && u.protocol !== "https:") return false;
   const host = u.hostname.toLowerCase();
-  if (host === "localhost" || host.endsWith(".localhost")) return false;
-  if (host === "127.0.0.1" || host === "0.0.0.0") return false;
-  if (host === "::1") return false;
-  if (/^(10\.|192\.168\.|169\.254\.)/.test(host)) return false;
-  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) return false;
+  // Publisher articles live on public domain names. Refusing every IP literal
+  // (v4, v6, and bare-number forms) and single-label or internal-only names
+  // covers loopback, private and link-local ranges without listing them.
+  if (host.includes(":") || host.startsWith("[")) return false;
+  if (/^[0-9.]+$/.test(host) || /^0x/.test(host)) return false;
+  if (!host.includes(".")) return false;
+  if (/(^|\.)(localhost|local|internal|lan|home|corp)$/.test(host)) return false;
+  if (u.username || u.password) return false;
   return true;
+}
+
+/** Read at most `maxBytes` of a response body; null when it is larger. */
+async function readTextCapped(res: Response, maxBytes: number): Promise<string | null> {
+  const reader = res.body?.getReader();
+  if (!reader) return await res.text();
+  const decoder = new TextDecoder();
+  let received = 0;
+  let text = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.byteLength;
+    if (received > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
 }
 
 function decodeHtmlEntities(text: string): string {
@@ -245,7 +268,8 @@ async function fetchArticleText(args: { url: string; abortSignal: AbortSignal })
     // Skip very large pages.
     if (Number.isFinite(len) && len > 1_500_000) return null;
 
-    const html = await res.text();
+    // content-length is optional, so the cap is enforced while reading.
+    const html = await readTextCapped(res, 1_500_000);
     if (!html) return null;
 
     const meta = pickMetaDescription(html);
@@ -467,29 +491,31 @@ export async function GET(request: NextRequest) {
 
   const includeAi = sp.get("include_ai") === "1";
 
-  if (includeAi && !userId) {
+  // Every request reaches the paid CoinGecko news endpoint, so a session is
+  // required whether or not AI enrichment is requested.
+  if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (coinId && !isCoinGeckoId(coinId)) {
+    return NextResponse.json({ error: "Invalid coin_id" }, { status: 400 });
+  }
+  if (!(await isWithinUserBudget("llm-interactive", "coingecko-news", userId))) {
+    return NextResponse.json({ error: "Too many requests" }, { status: 429 });
   }
 
   if (includeAi && !gemini) {
     return NextResponse.json({ error: "Gemini client not configured (GEMINI_API_KEY)" }, { status: 503 });
   }
 
-  if (includeAi && userId) {
-    const ip = getRequestIp(request);
-    try {
-      const rateLimitResult = await ratelimit.limit(`${ip}-${userId}-coingecko-news-ai`);
-      if (!rateLimitResult.success) {
-        return NextResponse.json({ error: "Too many requests" }, { status: 429 });
-      }
-    } catch (error) {
-      console.warn("coingecko-news ai ratelimit error (skipping):", error);
-    }
+  // AI enrichment fans out to several Gemini calls per request.
+  if (includeAi && !(await isWithinUserBudget("llm", "coingecko-news-ai", userId))) {
+    return NextResponse.json({ error: "Too many requests" }, { status: 429 });
   }
 
   const perPage = clampInt(Number(sp.get("per_page") ?? "5"), 1, 50);
   const page = clampInt(Number(sp.get("page") ?? "1"), 1, 20);
-  const language = (sp.get("language")?.trim() || "en") || "en";
+  const requestedLanguage = sp.get("language")?.trim().toLowerCase() || "en";
+  const language = /^[a-z]{2}$/.test(requestedLanguage) ? requestedLanguage : "en";
 
   // CoinGecko caps per_page at 20, so larger pulls fan out across consecutive pages.
   const CG_MAX_PER_PAGE = 20;
@@ -579,8 +605,8 @@ export async function GET(request: NextRequest) {
       status: 200,
       headers: {
         "Cache-Control": includeAi
-          ? "public, s-maxage=300, stale-while-revalidate=600"
-          : "public, s-maxage=60, stale-while-revalidate=120",
+          ? "private, max-age=300, stale-while-revalidate=600"
+          : "private, max-age=60, stale-while-revalidate=120",
       },
     },
   );

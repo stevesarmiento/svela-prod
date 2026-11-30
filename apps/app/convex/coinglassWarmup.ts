@@ -5,6 +5,32 @@ import { requireServerToken } from "./_lib/server_token";
 
 const WARMUP_DEDUP_MS = 10 * 60 * 1000;
 
+// These args form the dedup key and the upstream URL. Routes pass them through
+// from query strings, so anything outside the expected shapes is refused here
+// rather than becoming a new job row and a paid CoinGlass call.
+const WINDOW_RE = /^[0-9]{1,3}[mhdw]$/;
+const NAME_LIST_RE = /^[A-Za-z0-9_., -]{1,200}$/;
+const COINGLASS_UNITS = new Set(["usd", "coin"]);
+
+function hasValidCoinglassArgs(args: {
+  symbol: string;
+  interval?: string;
+  range?: string;
+  unit?: string;
+  exchange?: string;
+  exchangeList?: string;
+  coingeckoId?: string;
+}): boolean {
+  if (!NAME_LIST_RE.test(args.symbol) || args.symbol.length > 40) return false;
+  if (args.interval !== undefined && !WINDOW_RE.test(args.interval)) return false;
+  if (args.range !== undefined && !WINDOW_RE.test(args.range)) return false;
+  if (args.unit !== undefined && !COINGLASS_UNITS.has(args.unit.toLowerCase())) return false;
+  if (args.exchange !== undefined && !NAME_LIST_RE.test(args.exchange)) return false;
+  if (args.exchangeList !== undefined && !NAME_LIST_RE.test(args.exchangeList)) return false;
+  if (args.coingeckoId !== undefined && args.coingeckoId.length > 100) return false;
+  return true;
+}
+
 export const requestSpotTakerBuySellVolumeHistoryRefresh = mutation({
   args: {
     serverToken: v.string(),
@@ -19,6 +45,7 @@ export const requestSpotTakerBuySellVolumeHistoryRefresh = mutation({
   }),
   handler: async (ctx, args) => {
     requireServerToken(args.serverToken);
+    if (!hasValidCoinglassArgs(args)) return { scheduled: false, reason: "invalid_args" };
     const now = Date.now();
     const jobKey = `warmup:coinglass:spot:taker:${args.exchange}:${args.symbol}:${args.interval}`;
 
@@ -71,6 +98,7 @@ export const requestFuturesTakerBuySellVolumeHistoryRefresh = mutation({
   }),
   handler: async (ctx, args) => {
     requireServerToken(args.serverToken);
+    if (!hasValidCoinglassArgs(args)) return { scheduled: false, reason: "invalid_args" };
     const now = Date.now();
     const jobKey = `warmup:coinglass:futures:taker:${args.exchange}:${args.symbol}:${args.interval}`;
 
@@ -120,6 +148,7 @@ export const requestOpenInterestHistoryRefresh = mutation({
   returns: v.object({ scheduled: v.boolean(), reason: v.string() }),
   handler: async (ctx, args) => {
     requireServerToken(args.serverToken);
+    if (!hasValidCoinglassArgs(args)) return { scheduled: false, reason: "invalid_args" };
     const now = Date.now();
     const jobKey = `warmup:coinglass:open-interest:${args.symbol}:${args.interval}:${args.unit}`;
 
@@ -168,6 +197,7 @@ export const requestLiquidationHistoryRefresh = mutation({
   returns: v.object({ scheduled: v.boolean(), reason: v.string() }),
   handler: async (ctx, args) => {
     requireServerToken(args.serverToken);
+    if (!hasValidCoinglassArgs(args)) return { scheduled: false, reason: "invalid_args" };
     const now = Date.now();
     const jobKey = `warmup:coinglass:liquidations:${args.symbol}:${args.interval}:${args.exchangeList}`;
 
@@ -215,6 +245,7 @@ export const requestTakerBuySellExchangeListSnapshotRefresh = mutation({
   returns: v.object({ scheduled: v.boolean(), reason: v.string() }),
   handler: async (ctx, args) => {
     requireServerToken(args.serverToken);
+    if (!hasValidCoinglassArgs(args)) return { scheduled: false, reason: "invalid_args" };
     const now = Date.now();
     const jobKey = `warmup:coinglass:taker-exchange-list:${args.coingeckoId ?? args.symbol}:${args.range}`;
 

@@ -13,6 +13,7 @@ const WARMUP_DEDUP_MS = 5 * 60 * 1000;
  * silently burning a 5-minute cooldown.
  */
 const WARMUP_LEASE_MS = 90 * 1000;
+const COINGECKO_ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
 const OHLC_SUPPORTED_DAYS = new Set([
   "1",
   "7",
@@ -83,6 +84,11 @@ export const requestMarketChartRefresh = mutation({
   }),
   handler: async (ctx, args) => {
     requireServerToken(args.serverToken);
+    // Same window allowlist as OHLC: an arbitrary `days` string would mint a
+    // new series row and a paid fetch per distinct value.
+    if (!OHLC_SUPPORTED_DAYS.has(args.days) || !COINGECKO_ID_RE.test(args.coingeckoId)) {
+      return { scheduled: false, reason: "unsupported_args" };
+    }
     const now = Date.now();
 
     const gate = await acquireSeriesWarmupLease(ctx, {

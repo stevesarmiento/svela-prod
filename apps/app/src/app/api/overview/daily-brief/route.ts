@@ -1,11 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { z } from "zod"
 import { auth } from "@clerk/nextjs/server"
-import { ratelimit } from "@v1/kv/ratelimit"
 import { generateText, Output } from "ai"
 import { api } from "../../../../../convex/_generated/api"
-import { convex, getServerToken } from "@/lib/convex-server"
-import { getRequestIp } from "@/lib/effect/server/route"
+import { convex, convexForUser, getServerToken } from "@/lib/convex-server"
+import { isWithinUserBudget } from "@/lib/api/with-auth-ratelimit"
 import { gemini, isGeminiAvailable } from "@/lib/gemini"
 import {
   bollingerSignal,
@@ -231,14 +230,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
 
-    const ip = getRequestIp(req)
-    try {
-      const rateLimitResult = await ratelimit.limit(`${ip}-${clerkId}-overview-daily-brief`)
-      if (!rateLimitResult.success) {
-        return NextResponse.json({ error: "Too many requests" }, { status: 429 })
-      }
-    } catch (error) {
-      console.warn("overview daily-brief ratelimit error (skipping):", error)
+    if (!(await isWithinUserBudget("llm", "overview-daily-brief", clerkId))) {
+      return NextResponse.json({ error: "Too many requests" }, { status: 429 })
     }
 
     const body = await req.json()
@@ -252,9 +245,15 @@ export async function POST(req: NextRequest) {
 
     const window = "24h" as const
 
-    const snapshot = await convex.query(api.overview.getMyOverviewSnapshotForServer, {
+    // User-scoped reads and writes go through a client carrying the caller's
+    // own Convex token; market-data reads keep using the shared server client.
+    const userConvex = await convexForUser(authResult.getToken)
+    if (!userConvex) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+    }
+
+    const snapshot = await userConvex.query(api.overview.getMyOverviewSnapshotForServer, {
       serverToken: getServerToken(),
-      clerkId,
     })
 
     const now = Date.now()
@@ -428,9 +427,8 @@ export async function POST(req: NextRequest) {
     // lead with what actually changed instead of re-describing the same tape.
     let changesSinceLastBrief: string[] = []
     try {
-      const prior = await convex.query(api.overview.getMyOverviewBriefFactsForServer, {
+      const prior = await userConvex.query(api.overview.getMyOverviewBriefFactsForServer, {
         serverToken: getServerToken(),
-        clerkId,
         window,
       })
       if (prior && now - prior.generatedAt <= 3 * getWindowMs(window)) {
@@ -731,9 +729,8 @@ Rules:
       details: cardDetails[c.kind],
     }))
 
-    const saved = await convex.mutation(api.overview.upsertMyOverviewBriefForServer, {
+    const saved = await userConvex.mutation(api.overview.upsertMyOverviewBriefForServer, {
       serverToken: getServerToken(),
-      clerkId,
       window,
       brief: {
         summary,

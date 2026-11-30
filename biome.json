@@ -6,7 +6,8 @@
       ".next",
       "**/.react-email/**",
       "**/convex/_generated/**",
-      "**/*.d.ts"
+      "**/*.d.ts",
+      "apps/ios/**"
     ]
   },
   "organizeImports": {
@@ -22,7 +23,8 @@
       "**/.react-email/**",
       "**/src/lib/number-flow/**",
       "**/src/components/number-flow.tsx",
-      "**/src/components/stageshow/kit/**"
+      "**/src/components/stageshow/kit/**",
+      "apps/ios/**"
     ],
     "enabled": true,
     "rules": {
@@ -43,7 +45,9 @@
   },
   "overrides": [
     {
-      "include": ["**/src/components/icons.tsx"],
+      "include": [
+        "**/src/components/icons.tsx"
+      ],
       "linter": {
         "rules": {
           "suspicious": {
@@ -53,7 +57,9 @@
       }
     },
     {
-      "include": ["**/src/components/progressive-blur.tsx"],
+      "include": [
+        "**/src/components/progressive-blur.tsx"
+      ],
       "linter": {
         "rules": {
           "suspicious": {

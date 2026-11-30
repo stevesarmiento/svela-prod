@@ -13,7 +13,17 @@ export function requireServerToken(serverToken: string): void {
         "Set it in the Convex deployment environment variables.",
     );
   }
-  if (serverToken !== expected) {
+  if (!constantTimeEqual(serverToken, expected)) {
     throw new Error("Unauthorized");
   }
+}
+
+/** Compare without leaking, through timing, how much of the token matched. */
+export function constantTimeEqual(a: string, b: string): boolean {
+  let diff = a.length ^ b.length;
+  const length = Math.max(a.length, b.length);
+  for (let i = 0; i < length; i++) {
+    diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  }
+  return diff === 0;
 }

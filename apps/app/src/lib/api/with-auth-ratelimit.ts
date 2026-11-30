@@ -22,6 +22,9 @@ const limiters = {
   "market-data": createRatelimit(240, "60s"),
   "public-burst": createRatelimit(10, "10s"),
   "token-mint": createRatelimit(12, "15m"),
+  // Intent parsing fires as the user edits a prompt, so it gets more headroom
+  // than `llm` while still being a per-user budget.
+  "llm-interactive": createRatelimit(40, "60s"),
 } as const;
 
 type LimiterKind = keyof typeof limiters;
@@ -33,6 +36,25 @@ export interface ProtectOptions {
   requireAuth?: boolean;
   /** Which budget to apply. Defaults to "market-data". */
   limiter?: LimiterKind;
+}
+
+/**
+ * Per-user budget check for routes that authenticate inline. Keyed on the user
+ * alone: adding the IP to the key would hand out a fresh budget per address.
+ * Fails open like the wrapper.
+ */
+export async function isWithinUserBudget(
+  kind: "llm" | "llm-interactive",
+  name: string,
+  userId: string,
+): Promise<boolean> {
+  try {
+    const { success } = await limiters[kind].limit(`${name}:${userId}`);
+    return success;
+  } catch (error) {
+    console.warn(`[${name}] ratelimit error (skipping):`, error);
+    return true;
+  }
 }
 
 export function getRequestIp(req: NextRequest): string {

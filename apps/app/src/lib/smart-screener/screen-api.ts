@@ -9,14 +9,14 @@ import { ScreeningDslSchema } from "./screening-dsl";
  */
 export const SmartScreenerScreenRequestSchema = z
   .object({
-    text: z.string().min(1).optional(),
+    text: z.string().min(1).max(2000).optional(),
     dsl: ScreeningDslSchema.optional(),
     /** With `text`: return the parsed DSL without executing it (eval harness). */
     interpretOnly: z.boolean().optional().default(false),
     surface: z.enum(["watchlist", "screener"]).optional().default("screener"),
     current: z
       .object({
-        coingeckoIds: z.array(z.string()).max(2000).optional(),
+        coingeckoIds: z.array(z.string().max(100)).max(2000).optional(),
       })
       .optional(),
   })
