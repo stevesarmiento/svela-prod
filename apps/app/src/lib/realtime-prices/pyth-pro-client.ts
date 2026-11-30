@@ -387,6 +387,8 @@ function watchVisibility(): void {
   if (isWatchingVisibility) return;
   isWatchingVisibility = true;
   document.addEventListener("visibilitychange", onVisibilityChange);
+  // A tab opened in the background never fires the event: start its timer now.
+  onVisibilityChange();
 }
 
 /**

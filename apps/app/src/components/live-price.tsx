@@ -6,7 +6,10 @@ import {
   useFreshLivePriceUsd,
   useFreshLivePricesUsd,
 } from "@/lib/realtime-prices/live-spot-store";
-import { liveAdjustedChange } from "@/lib/realtime-prices/pyth-feed-selection";
+import {
+  impliedStartPriceUsd,
+  liveChangeFromStart,
+} from "@/lib/realtime-prices/pyth-feed-selection";
 
 /**
  * Building blocks for prices that tick. They read the live store by coin id
@@ -161,11 +164,17 @@ export function LiveTotal({
 /**
  * A percent change (and the USD move it implies) kept in step with the live
  * price. Until a tick arrives it is exactly the snapshot change.
+ *
+ * The change is re-measured from its own starting price. By default that is
+ * the one `snapshotPriceUsd` and `snapshotChangePct` imply, which holds when
+ * both come from the same quote. Pass `startPriceUsd` when they do not (a
+ * chart return shown beside a quote price).
  */
 export function useLiveChange(args: {
   coinId: string | null | undefined;
   snapshotPriceUsd: number | null | undefined;
   snapshotChangePct: number | null | undefined;
+  startPriceUsd?: number | null;
 }): { changePct: number | null; priceUsd: number | null; isLive: boolean } {
   const { priceUsd, isLive } = useLivePriceUsd(
     args.coinId,
@@ -177,9 +186,14 @@ export function useLiveChange(args: {
       ? args.snapshotChangePct
       : null;
   if (!isLive) return { changePct: snapshotChangePct, priceUsd, isLive };
-  const adjusted = liveAdjustedChange({
-    snapshotPriceUsd: args.snapshotPriceUsd,
-    snapshotChangePct,
+  const startPriceUsd =
+    args.startPriceUsd ??
+    impliedStartPriceUsd({
+      endPriceUsd: args.snapshotPriceUsd,
+      changePct: snapshotChangePct,
+    });
+  const adjusted = liveChangeFromStart({
+    startPriceUsd,
     livePriceUsd: priceUsd,
   });
   return {

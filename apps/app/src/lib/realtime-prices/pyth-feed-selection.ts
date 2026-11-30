@@ -65,29 +65,90 @@ export function isPlausibleLivePrice(
 }
 
 /**
+ * The price a percent change was measured from, implied by the price it ended
+ * at. Only valid when the two describe the same moment (a quote and its own
+ * 24h change), never a chart return beside a separately fetched quote.
+ */
+export function impliedStartPriceUsd(args: {
+  endPriceUsd: number | null | undefined;
+  changePct: number | null | undefined;
+}): number | null {
+  const { endPriceUsd, changePct } = args;
+  if (typeof endPriceUsd !== "number" || typeof changePct !== "number") {
+    return null;
+  }
+  if (!(endPriceUsd > 0) || !Number.isFinite(changePct)) return null;
+  const growth = 1 + changePct / 100;
+  if (!(growth > 0)) return null;
+  const startPriceUsd = endPriceUsd / growth;
+  return Number.isFinite(startPriceUsd) && startPriceUsd > 0
+    ? startPriceUsd
+    : null;
+}
+
+/**
+ * A return re-measured to a live price: same starting price, the live price
+ * as its new end.
+ */
+export function liveChangeFromStart(args: {
+  startPriceUsd: number | null | undefined;
+  livePriceUsd: number | null | undefined;
+}): { changePct: number; moveUsd: number } | null {
+  const { startPriceUsd, livePriceUsd } = args;
+  if (typeof startPriceUsd !== "number" || typeof livePriceUsd !== "number") {
+    return null;
+  }
+  if (!(startPriceUsd > 0) || !(livePriceUsd > 0)) return null;
+  const changePct = (livePriceUsd / startPriceUsd - 1) * 100;
+  if (!Number.isFinite(changePct)) return null;
+  return { changePct, moveUsd: livePriceUsd - startPriceUsd };
+}
+
+/**
  * Carry a snapshot's percent change forward to a live price: the snapshot
- * price and its change imply a reference price, and the live change is
- * measured against that same reference so price and change never disagree.
+ * price and its change imply a starting price, and the live change is
+ * measured from that same start so price and change never disagree.
  */
 export function liveAdjustedChange(args: {
   snapshotPriceUsd: number | null | undefined;
   snapshotChangePct: number | null | undefined;
   livePriceUsd: number | null | undefined;
 }): { changePct: number; moveUsd: number } | null {
-  const { snapshotPriceUsd, snapshotChangePct, livePriceUsd } = args;
-  if (
-    typeof snapshotPriceUsd !== "number" ||
-    typeof snapshotChangePct !== "number" ||
-    typeof livePriceUsd !== "number"
-  ) {
-    return null;
+  return liveChangeFromStart({
+    startPriceUsd: impliedStartPriceUsd({
+      endPriceUsd: args.snapshotPriceUsd,
+      changePct: args.snapshotChangePct,
+    }),
+    livePriceUsd: args.livePriceUsd,
+  });
+}
+
+/** One coin's return inside an equal-weight mean. */
+export interface MeanReturnMember {
+  /** The return the mean was built from; null when the coin is not in it. */
+  changePct: number | null | undefined;
+  /** The price that return was measured from. */
+  startPriceUsd: number | null | undefined;
+  livePriceUsd: number | null | undefined;
+}
+
+/**
+ * How far live prices have carried an equal-weight mean of returns since it
+ * was computed, in percentage points. Each member keeps its own starting price
+ * and only its end becomes the live price; a member that is not ticking
+ * leaves the mean where it was.
+ */
+export function liveMeanReturnDrift(
+  members: readonly MeanReturnMember[],
+): number {
+  let contributors = 0;
+  let drift = 0;
+  for (const member of members) {
+    const { changePct } = member;
+    if (typeof changePct !== "number" || !Number.isFinite(changePct)) continue;
+    contributors += 1;
+    const live = liveChangeFromStart(member);
+    if (live) drift += live.changePct - changePct;
   }
-  if (!(snapshotPriceUsd > 0) || !(livePriceUsd > 0)) return null;
-  if (!Number.isFinite(snapshotChangePct)) return null;
-  const growth = 1 + snapshotChangePct / 100;
-  if (!(growth > 0)) return null;
-  const referenceUsd = snapshotPriceUsd / growth;
-  const changePct = (livePriceUsd / referenceUsd - 1) * 100;
-  if (!Number.isFinite(changePct)) return null;
-  return { changePct, moveUsd: livePriceUsd - referenceUsd };
+  return contributors === 0 ? 0 : drift / contributors;
 }
