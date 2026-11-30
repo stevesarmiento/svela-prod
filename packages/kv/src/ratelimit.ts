@@ -86,7 +86,10 @@ function withMemoryFallback(
 
 export const ratelimit: RatelimitLike = withMemoryFallback(
   isRedisConfigured()
-    ? new Ratelimit({ limiter: Ratelimit.fixedWindow(10, "10s"), redis: client })
+    ? new Ratelimit({
+        limiter: Ratelimit.fixedWindow(10, "10s"),
+        redis: client,
+      })
     : null,
   10,
   "10s",
@@ -99,7 +102,10 @@ export const ratelimit: RatelimitLike = withMemoryFallback(
 export function createRatelimit(tokens: number, window: Window): RatelimitLike {
   return withMemoryFallback(
     isRedisConfigured()
-      ? new Ratelimit({ limiter: Ratelimit.slidingWindow(tokens, window), redis: client })
+      ? new Ratelimit({
+          limiter: Ratelimit.slidingWindow(tokens, window),
+          redis: client,
+        })
       : null,
     tokens,
     window,
