@@ -144,6 +144,8 @@ import Testing
                             ohlc: [OHLCVBar(time: 1000, open: 9, high: 10, low: 9, close: 10)], marketCap: [])
     d = ChartSeries.upsertLatestPrice(d, latestPrice: 12, atEpochSeconds: 1100)
     #expect(d.line.count == 1 && d.line[0].value == 12 && d.ohlc[0].high == 12)
+    // The volume point follows the bar so timestamp matching still finds it.
+    #expect(d.volume.count == 1 && d.volume[0].epochSeconds == 1100 && d.ohlc[0].time == 1100)
     d = ChartSeries.upsertLatestPrice(d, latestPrice: 13, atEpochSeconds: 1000 + 600)
     #expect(d.line.count == 2)
   }

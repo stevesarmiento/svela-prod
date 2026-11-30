@@ -51,20 +51,20 @@ public struct MarketAPI: Sendable {
     try await client.get("/api/coingecko/markets", query: [.init(name: "ids", value: ids.joined(separator: ","))])
   }
 
-  // MARK: Coins internal (`/api/internal/*`, unauthenticated)
+  // MARK: Coins internal (`/api/internal/*`; session required except `coinMeta`)
 
   public func searchCoins(query: String, limit: Int? = nil) async throws -> [CoinSummary] {
     let trimmed = query.trimmingCharacters(in: .whitespaces)
     guard !trimmed.isEmpty else { return [] }
     var q = [URLQueryItem(name: "query", value: trimmed)]
     if let limit { q.append(.init(name: "limit", value: String(limit))) }
-    return try await client.get("/api/internal/coins/search", query: q, requiresAuth: false)
+    return try await client.get("/api/internal/coins/search", query: q)
   }
 
   public func topCoins(limit: Int? = nil) async throws -> [CoinSummary] {
     var q: [URLQueryItem] = []
     if let limit { q.append(.init(name: "limit", value: String(limit))) }
-    return try await client.get("/api/internal/coins/top", query: q, requiresAuth: false)
+    return try await client.get("/api/internal/coins/top", query: q)
   }
 
   public func coinMeta(id: String) async throws -> CoinMeta? {
@@ -75,6 +75,6 @@ public struct MarketAPI: Sendable {
   public func topMarkets(limit: Int? = nil) async throws -> [TopMarketRow] {
     var q: [URLQueryItem] = []
     if let limit { q.append(.init(name: "limit", value: String(limit))) }
-    return try await client.get("/api/internal/markets/top", query: q, timeout: 15, requiresAuth: false)
+    return try await client.get("/api/internal/markets/top", query: q, timeout: 15)
   }
 }

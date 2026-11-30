@@ -62,11 +62,23 @@ public struct WatchlistRepository: Sendable {
 
   public struct BulkRemoveResult: Codable, Sendable { public var removedCount: Double }
 
+  /// Mirrors `MAX_BULK_COIN_IDS` in `convex/watchlists.ts`.
+  static let bulkRemoveChunk = 500
+
   public func removeBulk(coinIds: [String], groupId: String?) async throws -> Int {
-    var args: ConvexArgs = ["coinIds": ConvexArray(strings: coinIds)]
-    if let groupId { args["groupId"] = groupId }
-    let result: BulkRemoveResult = try await convex.mutation("watchlists:removeBulkFromMyWatchlist", args: args)
-    return Int(result.removedCount)
+    // The server accepts at most `bulkRemoveChunk` ids per call, so a larger
+    // selection (Select All on a big list) goes out in several calls.
+    var removed = 0
+    var start = 0
+    while start < coinIds.count {
+      let chunk = Array(coinIds[start..<min(start + Self.bulkRemoveChunk, coinIds.count)])
+      var args: ConvexArgs = ["coinIds": ConvexArray(strings: chunk)]
+      if let groupId { args["groupId"] = groupId }
+      let result: BulkRemoveResult = try await convex.mutation("watchlists:removeBulkFromMyWatchlist", args: args)
+      removed += Int(result.removedCount)
+      start += Self.bulkRemoveChunk
+    }
+    return removed
   }
 
   public func removeFromAll(coinId: String) async throws {

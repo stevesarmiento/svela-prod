@@ -139,13 +139,27 @@ export function useRemoveFromWatchlistGroup() {
     remove({ coinId, groupId: groupId ? (groupId as Id<"watchlistGroups">) : undefined });
 }
 
+const BULK_REMOVE_CHUNK = 500;
+
 export function useRemoveBulkFromWatchlist() {
   const bulkRemove = useMutation(api.watchlists.removeBulkFromMyWatchlist);
   // Stable identity: callers feed this into effect deps (e.g. the bottom-nav
   // selection bridge); a fresh closure per render would loop those effects.
   return useCallback(
-    (coinIds: string[], groupId?: string) =>
-      bulkRemove({ coinIds, groupId: groupId ? (groupId as Id<"watchlistGroups">) : undefined }),
+    async (coinIds: string[], groupId?: string) => {
+      // The server accepts at most BULK_REMOVE_CHUNK ids per call (see
+      // MAX_BULK_COIN_IDS in convex/watchlists.ts); larger selections go out
+      // in several calls so nothing is silently left behind.
+      let removedCount = 0;
+      for (let start = 0; start < coinIds.length; start += BULK_REMOVE_CHUNK) {
+        const result = await bulkRemove({
+          coinIds: coinIds.slice(start, start + BULK_REMOVE_CHUNK),
+          groupId: groupId ? (groupId as Id<"watchlistGroups">) : undefined,
+        });
+        removedCount += result.removedCount;
+      }
+      return { removedCount };
+    },
     [bulkRemove],
   );
 }

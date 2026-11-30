@@ -108,6 +108,11 @@ public enum ChartSeries {
     var out = data
     if abs(t - last.epochSeconds) <= latestPointUpsertWindowSeconds {
       out.line[out.line.count - 1] = TimePoint(epochSeconds: t, value: latestPrice)
+      // The bar's volume point is matched by timestamp downstream, so it moves
+      // with the bar; otherwise the latest bar would read as zero volume.
+      if let volumeIndex = out.volume.lastIndex(where: { $0.epochSeconds == last.epochSeconds }) {
+        out.volume[volumeIndex].epochSeconds = t
+      }
       if let prev = out.ohlc.last {
         let open = prev.open.isFinite && prev.open > 0 ? prev.open : latestPrice
         out.ohlc[out.ohlc.count - 1] = OHLCVBar(time: t, open: open, high: max(prev.high, latestPrice), low: min(prev.low, latestPrice), close: latestPrice, volume: prev.volume)
