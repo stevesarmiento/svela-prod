@@ -1,6 +1,10 @@
 "use client";
 
+import type { LiveTotalItem } from "@/components/live-price";
 import { useCoinGeckoQuotesBulk } from "@/hooks/use-coingecko-quotes";
+import { useLivePrices } from "@/hooks/use-live-prices";
+import { useFreshLivePricesUsd } from "@/lib/realtime-prices/live-spot-store";
+import { liveAdjustedChange } from "@/lib/realtime-prices/pyth-feed-selection";
 import { useGlobalMarketCapOverTime } from "@/hooks/use-global-market-cap-over-time";
 import { useHoldingsValueOverTime } from "@/hooks/use-holdings-value-over-time";
 import { OverviewApi } from "@/lib/effect/overview-api";
@@ -330,47 +334,83 @@ function OverviewHoldingsSectionInner(props: {
     return sum;
   }, [positions, quotesQuery.data]);
 
+  // Stream the held coins; the headline value reprices them tick by tick.
+  const livePositions = useMemo<LiveTotalItem[]>(() => {
+    const quotes = quotesQuery.data ?? {};
+    return positions.map((row) => ({
+      coinId: row.coinId,
+      quantity: row.holdings,
+      snapshotPriceUsd: quotes[row.coinId]?.current_price,
+    }));
+  }, [positions, quotesQuery.data]);
+  // Stream the whole watchlist, held coins first: breadth covers all of it.
+  const liveRows = useMemo(() => {
+    const quotes = quotesQuery.data ?? {};
+    return watchlistCoinIds.map((coinId) => ({
+      coinId,
+      symbol: quotes[coinId]?.symbol,
+      referencePriceUsd: quotes[coinId]?.current_price,
+    }));
+  }, [watchlistCoinIds, quotesQuery.data]);
+  useLivePrices(liveRows);
+
+  // Each coin's 24h change, re-measured against its live price while it ticks.
+  const livePrices = useFreshLivePricesUsd(watchlistCoinIds);
+  const change24hByCoinId = useMemo(() => {
+    const quotes = quotesQuery.data ?? {};
+    const out = new Map<string, { changePct: number; snapshotPct: number }>();
+    for (const coinId of watchlistCoinIds) {
+      const quote = quotes[coinId];
+      const snapshotPct = quote?.price_change_percentage_24h;
+      if (typeof snapshotPct !== "number" || !Number.isFinite(snapshotPct)) {
+        continue;
+      }
+      const live = liveAdjustedChange({
+        snapshotPriceUsd: quote?.current_price,
+        snapshotChangePct: snapshotPct,
+        livePriceUsd: livePrices.get(coinId),
+      });
+      out.set(coinId, {
+        changePct: live ? live.changePct : snapshotPct,
+        snapshotPct,
+      });
+    }
+    return out;
+  }, [watchlistCoinIds, quotesQuery.data, livePrices]);
+
   // Breadth over the full watchlist; until quotes land, fall back to the
   // SSR-preloaded snapshot breadth (also computed over the full watchlist).
   const portfolioBreadth = useMemo(() => {
-    const quotes = quotesQuery.data ?? {};
-    const changePcts: number[] = [];
-    for (const coinId of watchlistCoinIds) {
-      const changePct = quotes[coinId]?.price_change_percentage_24h;
-      if (typeof changePct === "number" && Number.isFinite(changePct)) {
-        changePcts.push(changePct);
-      }
-    }
+    const changePcts = Array.from(
+      change24hByCoinId.values(),
+      (change) => change.changePct,
+    );
     return (
       computeBreadthStats(changePcts) ??
       overviewBootstrap?.movers24h?.breadth ??
       null
     );
-  }, [
-    watchlistCoinIds,
-    quotesQuery.data,
-    overviewBootstrap?.movers24h?.breadth,
-  ]);
+  }, [change24hByCoinId, overviewBootstrap?.movers24h?.breadth]);
 
   // Sector-style rows: each watchlist group's equal-weighted 24h change,
   // best performers first. A coin on several watchlists counts toward each
   // group it appears in (percent aggregation doesn't double-count value).
   const breadthGroupRows = useMemo<BreadthGroupRow[]>(() => {
-    const quotes = quotesQuery.data ?? {};
-    const rows: BreadthGroupRow[] = [];
+    const rows: Array<BreadthGroupRow & { snapshotPct: number }> = [];
     for (const group of watchlistsBootstrap?.groups ?? []) {
       const items = watchlistsBootstrap?.itemsByGroupId?.[group._id] ?? [];
       const seenCoinIds = new Set<string>();
       let changeSum = 0;
+      let snapshotSum = 0;
       let coinCount = 0;
       for (const item of items) {
         if (seenCoinIds.has(item.coinId)) continue;
         seenCoinIds.add(item.coinId);
-        const changePct = quotes[item.coinId]?.price_change_percentage_24h;
-        if (typeof changePct === "number" && Number.isFinite(changePct)) {
-          changeSum += changePct;
-          coinCount += 1;
-        }
+        const change = change24hByCoinId.get(item.coinId);
+        if (!change) continue;
+        changeSum += change.changePct;
+        snapshotSum += change.snapshotPct;
+        coinCount += 1;
       }
       if (coinCount === 0) continue;
       rows.push({
@@ -380,11 +420,14 @@ function OverviewHoldingsSectionInner(props: {
         color: group.color ?? "default",
         changePct: changeSum / coinCount,
         coinCount,
+        snapshotPct: snapshotSum / coinCount,
       });
     }
-    rows.sort((a, b) => b.changePct - a.changePct);
-    return rows;
-  }, [watchlistsBootstrap, quotesQuery.data]);
+    // Ordered by the quote snapshot so rows hold still between quote
+    // refreshes; the percentages themselves tick.
+    rows.sort((a, b) => b.snapshotPct - a.snapshotPct);
+    return rows.map(({ snapshotPct: _snapshotPct, ...row }) => row);
+  }, [watchlistsBootstrap, change24hByCoinId]);
 
   const valueSeries = useHoldingsValueOverTime({
     positions,
@@ -474,6 +517,9 @@ function OverviewHoldingsSectionInner(props: {
       left={
         <PortfolioValueCard
           displayValueUsd={displayValueUsd}
+          livePositions={
+            scrubbedPortfolioValueUsd === null ? livePositions : null
+          }
           hasHoldings={hasHoldings}
           rangeChange={rangeChange}
           chartNote={chartNote}

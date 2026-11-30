@@ -26,6 +26,8 @@ import { Skeleton } from "@v1/ui/skeleton"
 import { Spinner } from "@v1/ui/spinner"
 import { cleanTokenName, getTokenLogoURL } from "@/lib/logo-overrides"
 import { formatUsdPrice } from "@/lib/format-usd"
+import { LivePrice, useLiveChange, useLivePriceUsd } from "@/components/live-price"
+import { useLivePrices } from "@/hooks/use-live-prices"
 import { useSetWatchlistItemHoldings } from "@/lib/convex-hooks"
 import { Badge } from "@v1/ui/badge"
 import { IconTriangleFill } from "symbols-react"
@@ -105,6 +107,8 @@ export const ChartHoldingsCell = memo(function ChartHoldingsCell({
   canEdit,
 }: ChartHoldingsCellProps) {
   const setHoldings = useSetWatchlistItemHoldings()
+  // The notional (holdings × price) follows the live price.
+  const { priceUsd: livePriceUsd } = useLivePriceUsd(coinId, priceUsd)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState("")
   const inputRef = useRef<HTMLInputElement>(null)
@@ -168,7 +172,7 @@ export const ChartHoldingsCell = memo(function ChartHoldingsCell({
   const displayStr =
     holdings !== undefined ? holdingsDisplayFormatter.format(holdings) : null
 
-  const notionalUsd = notionalUsdForCell(editing, draft, holdings, priceUsd)
+  const notionalUsd = notionalUsdForCell(editing, draft, holdings, livePriceUsd ?? priceUsd)
 
   return (
     // react-doctor-disable-next-line react-doctor/no-static-element-interactions -- event shield: handlers only stop propagation for nested controls, not an interaction target
@@ -318,12 +322,22 @@ function ChartTableHeaderRow({ activeTimeScale }: { activeTimeScale: string }) {
 
 /** Interval Change: USD move left, % in a badge — same as the comparison table. */
 function IntervalChangeValue({
-  change,
-  priceUsd,
+  coinId,
+  change: snapshotChange,
+  priceUsd: snapshotPriceUsd,
 }: {
+  coinId: string
   change: number
   priceUsd: number
 }) {
+  // Follows the live price: the USD move and % stay consistent with the price cell.
+  const live = useLiveChange({
+    coinId,
+    snapshotPriceUsd,
+    snapshotChangePct: snapshotChange,
+  })
+  const change = live.changePct ?? snapshotChange
+  const priceUsd = live.priceUsd ?? snapshotPriceUsd
   const isPositive = change > 0
   const isNegative = change < 0
   const isNeutral = !isPositive && !isNegative
@@ -578,7 +592,7 @@ function CoinRow({
         <span className="min-w-0 truncate font-berkeley-mono text-xs text-muted-foreground">{tokenName}</span>
         <span className="text-primary/40 text-xs whitespace-nowrap sm:hidden">price is currently</span>
         <span className="font-berkeley-mono text-xs font-semibold tabular-nums sm:hidden">
-          {formatUsdPrice(coin.quote.USD.price)}
+          <LivePrice coinId={coinIdStr} snapshotPriceUsd={coin.quote.USD.price} />
         </span>
         </m.div>
       </m.div>
@@ -586,7 +600,7 @@ function CoinRow({
 
       {/* Price (sm+ column) */}
       <div className="hidden min-w-0 items-center justify-end font-berkeley-mono text-xs font-semibold tabular-nums sm:flex">
-        {formatUsdPrice(coin.quote.USD.price)}
+        <LivePrice coinId={coinIdStr} snapshotPriceUsd={coin.quote.USD.price} />
       </div>
 
       {/* Interval Change: USD move left, % in a badge — same as the comparison table */}
@@ -600,6 +614,7 @@ function CoinRow({
           </span>
         ) : (
           <IntervalChangeValue
+            coinId={coinIdStr}
             change={coin.intervalChange}
             priceUsd={coin.quote.USD.price}
           />
@@ -658,6 +673,20 @@ export const ChartTable = memo(function ChartTable({
 
   // React 19: Defer expensive computations
   const deferredCoins = useDeferredValue(coins)
+
+  // Stream live prices for every real row; the cells read them from the live store.
+  const liveRows = useMemo(
+    () =>
+      deferredCoins
+        .filter((coin) => !coin.isOptimistic)
+        .map((coin) => ({
+          coinId: String(coin.id),
+          symbol: coin.symbol,
+          referencePriceUsd: coin.quote?.USD?.price,
+        })),
+    [deferredCoins],
+  )
+  useLivePrices(liveRows)
   const deferredTimeScale = useDeferredValue(activeTimeScale)
   
   // Get current watchlist group parameter to preserve it in navigation (same as top-nav)

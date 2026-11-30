@@ -22,7 +22,11 @@ import {
   useRemoveBulkFromWatchlist,
   useWatchlistByGroup,
 } from "@/lib/convex-hooks";
+import { LivePrice, useLiveChange } from "@/components/live-price";
+import { useLivePrices } from "@/hooks/use-live-prices";
 import { formatUsdPrice } from "@/lib/format-usd";
+import { useFreshLivePricesUsd } from "@/lib/realtime-prices/live-spot-store";
+import { liveAdjustedChange } from "@/lib/realtime-prices/pyth-feed-selection";
 import { cleanTokenName, getTokenLogoURL } from "@/lib/logo-overrides";
 import { Badge } from "@v1/ui/badge";
 import { Checkbox } from "@v1/ui/checkbox";
@@ -197,6 +201,19 @@ function useWatchlistData(
   // Stable reference while loading: `rawCoins || []` inline would create a new
   // array every render and re-trigger the aggregate hook's layout effect.
   const coins = useMemo(() => rawCoins ?? [], [rawCoins]);
+
+  // Stream every coin in the watchlist, expanded or not: the collapsed row's
+  // aggregate change moves with them too.
+  const liveRows = useMemo(
+    () =>
+      coins.map((coin) => ({
+        coinId: coin.id,
+        symbol: coin.symbol,
+        referencePriceUsd: coin.quote?.USD?.price,
+      })),
+    [coins],
+  );
+  useLivePrices(liveRows);
 
   // Get aggregate chart data using isolated CoinGecko hook (time scale matches column header).
   const {
@@ -442,6 +459,35 @@ function TrendSparkline({
   );
 }
 
+/**
+ * The watchlist's aggregate % with live prices folded in. The aggregate is an
+ * equal-weight mean of per-coin returns, so each coin's live drift from its
+ * snapshot return moves the mean by drift / N.
+ */
+function useLiveAggregateChange(
+  aggregateChange: number,
+  coins: readonly CoinRow[],
+): number {
+  const coinIds = useMemo(() => coins.map((coin) => coin.id), [coins]);
+  const livePrices = useFreshLivePricesUsd(coinIds);
+  return useMemo(() => {
+    if (livePrices.size === 0) return aggregateChange;
+    let contributors = 0;
+    let drift = 0;
+    for (const coin of coins) {
+      if (coin.changePct === null) continue;
+      contributors += 1;
+      const live = liveAdjustedChange({
+        snapshotPriceUsd: coin.priceUsd,
+        snapshotChangePct: coin.changePct,
+        livePriceUsd: livePrices.get(coin.id),
+      });
+      if (live) drift += live.changePct - coin.changePct;
+    }
+    return contributors === 0 ? aggregateChange : aggregateChange + drift / contributors;
+  }, [aggregateChange, coins, livePrices]);
+}
+
 // Memoized with a boolean `isSelected` (not the selection Set, whose identity
 // changes on every toggle): a selection click re-renders only the rows whose
 // visual state actually changed instead of every row in every group.
@@ -458,7 +504,13 @@ const CoinRowItem = memo(function CoinRowItem({
   hasSelectedCoins: boolean;
   onCoinSelect: (rowKey: string, selected: boolean) => void;
 }) {
-  const change = coin.changePct;
+  // Price, USD move and % all follow the live price, so the row never
+  // disagrees with itself between quote refreshes.
+  const { changePct: change, priceUsd: livePriceUsd } = useLiveChange({
+    coinId: coin.id,
+    snapshotPriceUsd: coin.priceUsd,
+    snapshotChangePct: coin.changePct,
+  });
   const isPositive = typeof change === "number" && change > 0;
   const isNegative = typeof change === "number" && change < 0;
   const rowKey = makeRowKey(groupId, coin.id);
@@ -559,7 +611,7 @@ const CoinRowItem = memo(function CoinRowItem({
 
       {/* Price */}
       <div className="text-right font-berkeley-mono text-xs tabular-nums">
-        {coin.priceUsd === null ? "—" : formatUsdPrice(coin.priceUsd)}
+        <LivePrice coinId={coin.id} snapshotPriceUsd={coin.priceUsd} />
       </div>
 
       {/* Returns (matched to active time scale): USD move left, % in a badge — same as screener */}
@@ -572,9 +624,9 @@ const CoinRowItem = memo(function CoinRowItem({
           (() => {
             const isNeutral = !isPositive && !isNegative;
             const usdMove =
-              coin.priceUsd !== null
+              livePriceUsd !== null
                 ? deriveUsdMoveFromPercentChange({
-                    priceUsd: coin.priceUsd,
+                    priceUsd: livePriceUsd,
                     percentChange: change,
                   })
                 : null;
@@ -851,6 +903,11 @@ function WatchlistCard({
     };
   }, [watchlistData, group]);
 
+  const liveAggregateChange = useLiveAggregateChange(
+    watchlist.aggregateChange,
+    watchlist.coins,
+  );
+
   return (
     <div>
       {watchlist.isLoading ? (
@@ -940,7 +997,7 @@ function WatchlistCard({
               <Skeleton className="h-3 w-10 rounded-full" />
             ) : (
               (() => {
-                const change = watchlist.aggregateChange;
+                const change = liveAggregateChange;
                 const isPositive = change > 0;
                 const isNegative = change < 0;
                 const isNeutral = !isPositive && !isNegative;

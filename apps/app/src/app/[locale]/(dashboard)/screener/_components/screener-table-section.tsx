@@ -99,6 +99,7 @@ export function ScreenerTableSection({
         selectedCoins={selectedCoins}
         hasSelectedCoins={hasSelectedCoins}
         onCoinSelect={handleCoinSelect}
+        streamLivePrices
       />
       {analyzeDialog}
     </>

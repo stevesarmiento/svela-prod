@@ -1,5 +1,6 @@
 "use client";
 
+import { LivePrice, useLiveChange } from "@/components/live-price";
 import { TokenLogo } from "@/components/token-logo";
 import { formatUsdPrice } from "@/lib/format-usd";
 import { cleanTokenName, getTokenLogoURL } from "@/lib/logo-overrides";
@@ -40,6 +41,79 @@ function deriveUsdMoveFromPercentChange(args: {
   const previousPrice = priceUsd / denom;
   const deltaUsd = priceUsd - previousPrice;
   return Number.isFinite(deltaUsd) ? deltaUsd : null;
+}
+
+/** 24h performance (USD move + %) that follows the live price. */
+function DailyPerformanceValue({
+  coinId,
+  snapshotPriceUsd,
+  snapshotChange24h,
+}: {
+  coinId: string;
+  snapshotPriceUsd: number | null;
+  snapshotChange24h: number | null | undefined;
+}) {
+  const { changePct: change24h, priceUsd } = useLiveChange({
+    coinId,
+    snapshotPriceUsd,
+    snapshotChangePct: snapshotChange24h,
+  });
+
+  if (change24h == null) {
+    return (
+      <span className="font-berkeley-mono text-[11px] text-muted-foreground">
+        —
+      </span>
+    );
+  }
+
+  const isPositive = change24h > 0;
+  const isNegative = change24h < 0;
+  const isNeutral = !isPositive && !isNegative;
+  const usdMove =
+    priceUsd != null
+      ? deriveUsdMoveFromPercentChange({
+          priceUsd,
+          percentChange: change24h,
+        })
+      : null;
+  const usdSign = isPositive ? "+" : isNegative ? "-" : "";
+
+  return (
+    <div className="inline-flex items-center justify-end gap-2">
+      <span
+        className={cn(
+          "font-berkeley-mono text-[11px] tabular-nums",
+          isPositive && "text-emerald-400",
+          isNegative && "text-rose-400",
+          isNeutral && "text-muted-foreground",
+        )}
+      >
+        {usdMove === null
+          ? "—"
+          : `${usdSign}${formatUsdPrice(Math.abs(usdMove))}`}
+      </span>
+      <Badge
+        variant={
+          isPositive ? "success" : isNegative ? "destructive" : "outline"
+        }
+        className={cn(
+          isNeutral &&
+            "border-zinc-200/60 text-muted-foreground dark:border-white/10",
+          "h-5 px-1.5 font-berkeley-mono text-[11px] tabular-nums gap-1",
+        )}
+      >
+        <IconTriangleFill
+          aria-hidden="true"
+          className={cn(
+            "size-[4px] shrink-0 fill-current",
+            isNegative && "rotate-180",
+          )}
+        />
+        {Math.abs(change24h).toFixed(2)}%
+      </Badge>
+    </div>
+  );
 }
 
 function ColumnHeaderTooltip({
@@ -169,7 +243,10 @@ export function createScreenerColumns(
         return (
           <span className="block w-full text-right font-berkeley-mono text-[11px] tabular-nums">
             {price != null && price > 0 ? (
-              formatUsdPrice(price)
+              <LivePrice
+                coinId={String(row.original.id)}
+                snapshotPriceUsd={price}
+              />
             ) : (
               <Skeleton className="ms-auto inline-block h-4 w-16 rounded-full" />
             )}
@@ -247,61 +324,12 @@ export function createScreenerColumns(
           );
         }
 
-        const change24h = usd.percent_change_24h;
-        if (change24h == null) {
-          return (
-            <span className="font-berkeley-mono text-[11px] text-muted-foreground">
-              —
-            </span>
-          );
-        }
-
-        const isPositive = change24h > 0;
-        const isNegative = change24h < 0;
-        const isNeutral = !isPositive && !isNegative;
-        const usdMove =
-          usd.price != null
-            ? deriveUsdMoveFromPercentChange({
-                priceUsd: usd.price,
-                percentChange: change24h,
-              })
-            : null;
-        const usdSign = isPositive ? "+" : isNegative ? "-" : "";
-
         return (
-          <div className="inline-flex items-center justify-end gap-2">
-            <span
-              className={cn(
-                "font-berkeley-mono text-[11px] tabular-nums",
-                isPositive && "text-emerald-400",
-                isNegative && "text-rose-400",
-                isNeutral && "text-muted-foreground",
-              )}
-            >
-              {usdMove === null
-                ? "—"
-                : `${usdSign}${formatUsdPrice(Math.abs(usdMove))}`}
-            </span>
-            <Badge
-              variant={
-                isPositive ? "success" : isNegative ? "destructive" : "outline"
-              }
-              className={cn(
-                isNeutral &&
-                  "border-zinc-200/60 text-muted-foreground dark:border-white/10",
-                "h-5 px-1.5 font-berkeley-mono text-[11px] tabular-nums gap-1",
-              )}
-            >
-              <IconTriangleFill
-                aria-hidden="true"
-                className={cn(
-                  "size-[4px] shrink-0 fill-current",
-                  isNegative && "rotate-180",
-                )}
-              />
-              {Math.abs(change24h).toFixed(2)}%
-            </Badge>
-          </div>
+          <DailyPerformanceValue
+            coinId={String(row.original.id)}
+            snapshotPriceUsd={usd.price}
+            snapshotChange24h={usd.percent_change_24h}
+          />
         );
       },
       enableSorting: true,

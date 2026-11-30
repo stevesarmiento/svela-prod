@@ -1,6 +1,7 @@
 "use client";
 
 import { OverviewPerformanceChart } from "@/components/charts/overview-performance-chart";
+import { LiveTotal, type LiveTotalItem } from "@/components/live-price";
 import { formatUsdPrice } from "@/lib/format-usd";
 import type { BreadthStats } from "@/lib/overview-daily-brief";
 import { Badge } from "@v1/ui/badge";
@@ -62,6 +63,11 @@ function ChartRangePerformanceLabel(props: {
 
 export interface PortfolioValueCardProps {
   displayValueUsd: number;
+  /**
+   * The positions behind the current value, priced live. Null while the chart
+   * is being scrubbed: a past value does not tick.
+   */
+  livePositions: readonly LiveTotalItem[] | null;
   hasHoldings: boolean;
   rangeChange: { deltaUsd: number; deltaPct: number; isAvailable: boolean };
   chartNote: string | null;
@@ -83,6 +89,7 @@ export interface PortfolioValueCardProps {
  */
 export function PortfolioValueCard({
   displayValueUsd,
+  livePositions,
   hasHoldings,
   rangeChange,
   chartNote,
@@ -100,7 +107,11 @@ export function PortfolioValueCard({
       <section aria-label="Portfolio value" className="relative">
         <div className="absolute top-0 left-2 z-10 flex flex-col items-start text-left">
           <div className="text-pretty text-balance text-3xl tabular-nums text-zinc-950 dark:text-white">
-            {formatUsdPrice(displayValueUsd)}
+            {livePositions ? (
+              <LiveTotal items={livePositions} />
+            ) : (
+              formatUsdPrice(displayValueUsd)
+            )}
           </div>
           {hasHoldings && rangeChange.isAvailable ? (
             <ChartRangePerformanceLabel
