@@ -1,5 +1,7 @@
 #include "Base.xcconfig"
-// TODO(prod): fill with the production Convex deployment URL and pk_live_ key.
-CONVEX_URL = https:/$()/REPLACE_ME.convex.cloud
-CLERK_PUBLISHABLE_KEY = pk_live_REPLACE_ME
-API_BASE_URL = https:/$()/aggr.watch
+// Production: the hosted web app, the shared Convex deployment and the live
+// Clerk instance. All three values are public (they ship in the app and site).
+CONVEX_URL = https:/$()/scrupulous-crow-750.convex.cloud
+CLERK_PUBLISHABLE_KEY = pk_live_Y2xlcmsuYWdnci53YXRjaCQ
+// `www` directly: the apex redirects, and a redirect can drop the auth header.
+API_BASE_URL = https:/$()/www.aggr.watch
