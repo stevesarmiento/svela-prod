@@ -112,10 +112,10 @@ export const GET = effectRoute(
         {
           status: 200,
           headers: {
-            "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60",
+            "Cache-Control": "private, max-age=30, stale-while-revalidate=60",
           },
         },
       );
     }),
-  { name: "coinglass-liquidation" },
+  { name: "coinglass-liquidation", requireAuth: true },
 );

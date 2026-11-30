@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import type { Doc } from "./_generated/dataModel";
 import { mutation, query } from "./_generated/server";
 
 const lastKnownPriceValidator = v.object({
@@ -6,8 +7,6 @@ const lastKnownPriceValidator = v.object({
   _creationTime: v.number(),
   coingeckoId: v.string(),
   source: v.string(),
-  sessionId: v.string(),
-  writerClerkId: v.string(),
   priceUsd: v.number(),
   publishTime: v.optional(v.number()),
   confidence: v.optional(v.number()),
@@ -15,6 +14,24 @@ const lastKnownPriceValidator = v.object({
 });
 
 const DEFAULT_SOURCE = "pyth";
+const COINGECKO_ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
+// A client-reported price further than this from the server's own market price
+// is refused, so one caller cannot seed everyone's warm-start price.
+const MAX_DEVIATION_FROM_MARKET = 0.25;
+
+/** The public shape: who wrote the row is never returned to clients. */
+function toPublicRow(row: Doc<"lastKnownPrices">) {
+  return {
+    _id: row._id,
+    _creationTime: row._creationTime,
+    coingeckoId: row.coingeckoId,
+    source: row.source,
+    priceUsd: row.priceUsd,
+    publishTime: row.publishTime,
+    confidence: row.confidence,
+    updatedAt: row.updatedAt,
+  };
+}
 const MIN_WRITE_INTERVAL_MS = 15 * 1000;
 // When the price hasn't moved, heartbeat at most this often. Every write
 // re-runs every other viewer's subscription on the same (coin, source)
@@ -39,7 +56,7 @@ export const getLastKnownPrice = query({
       .order("desc")
       .first();
 
-    return row ?? null;
+    return row ? toPublicRow(row) : null;
   },
 });
 
@@ -77,7 +94,7 @@ export const getLastKnownPrices = query({
       }),
     );
 
-    return rows.filter((r) => r !== null);
+    return rows.flatMap((r) => (r ? [toPublicRow(r)] : []));
   },
 });
 
@@ -101,16 +118,33 @@ export const upsertLastKnownPrice = mutation({
 
     const now = Date.now();
     const coingeckoId = args.coingeckoId.trim();
-    if (!coingeckoId) throw new Error("coingeckoId is required");
+    if (!COINGECKO_ID_RE.test(coingeckoId)) throw new Error("coingeckoId is invalid");
 
     const source = args.source ?? DEFAULT_SOURCE;
+    if (source !== DEFAULT_SOURCE) throw new Error("Unsupported source");
 
-    const sessionId = args.sessionId.trim();
-    if (!sessionId) throw new Error("sessionId is required");
-    if (sessionId.length > 256) throw new Error("sessionId is too long");
+    if (!args.sessionId.trim()) throw new Error("sessionId is required");
+    // One row per signed-in writer per coin. The client session id is accepted
+    // for compatibility but not used as the key, so a caller cannot mint a new
+    // row (and skip the cooldown) by changing it.
+    const sessionId = `user:${identity.subject}`;
 
     if (!Number.isFinite(args.priceUsd) || args.priceUsd <= 0) {
       return { didWrite: false, reason: "invalid_price", updatedAt: now };
+    }
+
+    const market = await ctx.db
+      .query("coingeckoMarkets")
+      .withIndex("by_coingecko_id", (q) => q.eq("coingeckoId", coingeckoId))
+      .first();
+    if (!market) return { didWrite: false, reason: "unknown_coin", updatedAt: now };
+    const reference = market.currentPrice;
+    if (
+      typeof reference === "number" &&
+      reference > 0 &&
+      Math.abs(args.priceUsd - reference) / reference > MAX_DEVIATION_FROM_MARKET
+    ) {
+      return { didWrite: false, reason: "price_out_of_band", updatedAt: now };
     }
 
     const existing = await ctx.db

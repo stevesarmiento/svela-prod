@@ -1,3 +1,4 @@
+import { isChartDays, isCoinGeckoId } from "@/lib/api/params";
 import { Effect } from "effect";
 import { NextResponse } from "next/server";
 import { RequestValidationError } from "@/lib/effect/server/errors";
@@ -56,6 +57,11 @@ export const GET = effectRoute(
       if (ids.length > MAX_BATCH_IDS) {
         return yield* Effect.fail(
           new RequestValidationError({ message: `At most ${MAX_BATCH_IDS} ids per request` }),
+        );
+      }
+      if (!isChartDays(days) || !ids.every(isCoinGeckoId)) {
+        return yield* Effect.fail(
+          new RequestValidationError({ message: "Unsupported ids or days" }),
         );
       }
       if (vsCurrency.toLowerCase() !== "usd") {

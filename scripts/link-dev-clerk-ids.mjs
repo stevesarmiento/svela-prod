@@ -13,8 +13,7 @@
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { ConvexHttpClient } from "../apps/app/node_modules/convex/dist/esm/browser/index.js";
-import { api } from "../apps/app/convex/_generated/api.js";
+import { convexRun } from "./_convex-run.mjs";
 import { loadLocalEnv } from "./_env.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -81,9 +80,7 @@ const migrationSecret = requireEnv(
   "CLERK_MIGRATION_SECRET",
   process.env.CLERK_MIGRATION_SECRET ?? getConvexEnvValue("CLERK_MIGRATION_SECRET"),
 );
-
-const client = new ConvexHttpClient(convexUrl);
-const result = await client.mutation(api.clerkUserMigration.linkDevClerkIds, {
+const result = convexRun(convexUrl, "clerkUserMigration:linkDevClerkIds", {
   secret: migrationSecret,
   apply,
   links,

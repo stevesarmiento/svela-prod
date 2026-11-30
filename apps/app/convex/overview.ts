@@ -6,6 +6,7 @@ import {
   internalQuery,
   mutation,
   query,
+  type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -1305,7 +1306,10 @@ export const getNewsSentimentOverlay = query({
 
     const rows = await Promise.all(
       uniqueArticleIds.map(async (articleId) => {
-        const doc = await ctx.db.get(articleId as Id<"coingeckoNewsArticles">);
+        // Only ids of this table resolve; ids from other tables must not be readable here.
+        const normalized = ctx.db.normalizeId("coingeckoNewsArticles", articleId);
+        if (!normalized) return null;
+        const doc = await ctx.db.get(normalized);
         if (!doc) return null;
         return {
           articleId,
@@ -1322,14 +1326,35 @@ export const getNewsSentimentOverlay = query({
   },
 });
 
-// Server-only helper: lets Next.js routes read the cached snapshot without Convex auth.
+/**
+ * The server routes that call the `…ForServer` functions forward the signed-in
+ * user's Convex token, so the user comes from the verified identity rather than
+ * from an argument.
+ *
+ * TRANSITION: `legacyClerkId` is the old argument-based path. This deployment
+ * is shared with the production web app, which keeps sending `clerkId` without
+ * a user token until the new route is deployed. Once production runs the new
+ * daily-brief route, delete the `clerkId` args and this fallback so the server
+ * token alone can no longer address a user.
+ */
+async function requireCallerClerkId(
+  ctx: QueryCtx | MutationCtx,
+  legacyClerkId: string | undefined,
+): Promise<string> {
+  const identity = await ctx.auth.getUserIdentity();
+  if (identity) return await getCanonicalClerkId(ctx.db, identity.subject);
+  if (legacyClerkId) return await getCanonicalClerkId(ctx.db, legacyClerkId);
+  throw new Error("Not authenticated");
+}
+
+// Server-only helper: lets Next.js routes read the caller's cached snapshot.
 export const getMyOverviewSnapshotForServer = query({
-  args: { serverToken: v.string(), clerkId: v.string() },
+  args: { serverToken: v.string(), clerkId: v.optional(v.string()) },
   returns: v.union(overviewSnapshotValidator, v.null()),
   handler: async (ctx, args) => {
     requireServerToken(args.serverToken);
 
-    const cacheKey = buildSnapshotCacheKey({ clerkId: await getCanonicalClerkId(ctx.db, args.clerkId) });
+    const cacheKey = buildSnapshotCacheKey({ clerkId: await requireCallerClerkId(ctx, args.clerkId) });
     const row = await ctx.db
       .query("apiCache")
       .withIndex("by_key", (q) => q.eq("cacheKey", cacheKey))
@@ -1345,7 +1370,7 @@ export const getMyOverviewSnapshotForServer = query({
 export const upsertMyOverviewBriefForServer = mutation({
   args: {
     serverToken: v.string(),
-    clerkId: v.string(),
+    clerkId: v.optional(v.string()),
     window: windowValidator,
     brief: v.object({
       summary: v.string(),
@@ -1384,7 +1409,7 @@ export const upsertMyOverviewBriefForServer = mutation({
     const now = Date.now();
     const TTL_MS = 6 * 60 * 60 * 1000;
     const expiresAt = now + TTL_MS;
-    const cacheKey = buildDailyBriefCacheKey({ clerkId: await getCanonicalClerkId(ctx.db, args.clerkId), window: args.window as Window });
+    const cacheKey = buildDailyBriefCacheKey({ clerkId: await requireCallerClerkId(ctx, args.clerkId), window: args.window as Window });
 
     const data = {
       summary: args.brief.summary,
@@ -1439,7 +1464,7 @@ export const upsertMyOverviewBriefForServer = mutation({
 export const getMyOverviewBriefFactsForServer = query({
   args: {
     serverToken: v.string(),
-    clerkId: v.string(),
+    clerkId: v.optional(v.string()),
     window: windowValidator,
   },
   returns: v.union(
@@ -1450,7 +1475,7 @@ export const getMyOverviewBriefFactsForServer = query({
     requireServerToken(args.serverToken);
 
     const cacheKey = buildDailyBriefCacheKey({
-      clerkId: await getCanonicalClerkId(ctx.db, args.clerkId),
+      clerkId: await requireCallerClerkId(ctx, args.clerkId),
       window: args.window as Window,
     });
 

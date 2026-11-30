@@ -1,11 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server"
 import type { z } from "zod"
 import { auth } from "@clerk/nextjs/server"
-import { ratelimit } from "@v1/kv/ratelimit"
 import { generateText } from "ai"
 import { api } from "../../../../convex/_generated/api"
 import { convex, getServerToken } from "@/lib/convex-server"
-import { getRequestIp } from "@/lib/effect/server/route"
+import { isWithinUserBudget } from "@/lib/api/with-auth-ratelimit"
 import { gemini, isGeminiAvailable } from "@/lib/gemini"
 import { RequestSchema, ResponseSchema } from "@/lib/smart-screener/intent-schemas"
 
@@ -29,15 +28,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
 
-    // Never let rate limiting take down intent parsing.
-    const ip = getRequestIp(req)
-    try {
-      const rateLimitResult = await ratelimit.limit(`${ip}-${clerkId}-watchlist-filters`)
-      if (!rateLimitResult.success) {
-        return NextResponse.json({ error: "Too many requests" }, { status: 429 })
-      }
-    } catch (error) {
-      console.warn("watchlist-filters ratelimit error (skipping):", error)
+    if (!(await isWithinUserBudget("llm-interactive", "watchlist-filters", clerkId))) {
+      return NextResponse.json({ error: "Too many requests" }, { status: 429 })
     }
 
     const body = await req.json()

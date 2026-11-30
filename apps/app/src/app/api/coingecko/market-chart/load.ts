@@ -40,7 +40,7 @@ export function isCacheable(payload: MarketChartPayload): boolean {
 }
 
 export const CACHEABLE_HEADERS = {
-  "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60",
+  "Cache-Control": "private, max-age=30, stale-while-revalidate=60",
 } as const;
 export const UNCACHEABLE_HEADERS = { "Cache-Control": "private, no-store" } as const;
 

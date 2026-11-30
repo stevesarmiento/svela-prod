@@ -1,3 +1,4 @@
+import { isCoinGeckoId } from "@/lib/api/params";
 import { Effect } from "effect";
 import { NextResponse, type NextRequest } from "next/server";
 import { api } from "../../../../../convex/_generated/api";
@@ -128,6 +129,9 @@ interface CoingeckoMarketUpsertItem {
   lastUpdated: string;
 }
 
+const MAX_QUOTE_IDS = 500;
+const MAX_LOOKUP_TERMS = 50;
+
 export const GET = effectRoute(
   (request: NextRequest) =>
     Effect.gen(function* () {
@@ -135,9 +139,15 @@ export const GET = effectRoute(
       const http = yield* UpstreamHttp;
 
       const searchParams = request.nextUrl.searchParams;
-      const ids = parseCsv(searchParams.get("ids"));
-      const symbols = parseCsv(searchParams.get("symbols"));
-      const names = parseCsv(searchParams.get("names"));
+      // Ids become upstream URLs and Convex tracking rows, so only well-formed
+      // ids pass; symbol/name lookups are capped so they cannot fan out.
+      const ids = parseCsv(searchParams.get("ids")).filter(isCoinGeckoId).slice(0, MAX_QUOTE_IDS);
+      const symbols = parseCsv(searchParams.get("symbols"))
+        .filter((s) => s.length <= 32)
+        .slice(0, MAX_LOOKUP_TERMS);
+      const names = parseCsv(searchParams.get("names"))
+        .filter((s) => s.length <= 64)
+        .slice(0, MAX_LOOKUP_TERMS);
       const category = searchParams.get("category");
       const limit = parseLimit({ raw: searchParams.get("limit"), requestedIdsCount: ids.length });
 
@@ -385,10 +395,10 @@ export const GET = effectRoute(
         {
           status: 200,
           headers: {
-            "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60",
+            "Cache-Control": "private, max-age=30, stale-while-revalidate=60",
           },
         },
       );
     }),
-  { name: "coingecko-quotes" },
+  { name: "coingecko-quotes", requireAuth: true },
 );

@@ -27,8 +27,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { ConvexHttpClient } from "../apps/app/node_modules/convex/dist/esm/browser/index.js";
-import { api } from "../apps/app/convex/_generated/api.js";
+import { convexRun } from "./_convex-run.mjs";
 import { loadLocalEnv } from "./_env.mjs";
 
 const CLERK_API_BASE = "https://api.clerk.com/v1";
@@ -333,9 +332,7 @@ if (shouldUseClerk) {
     );
   }
 }
-
-const client = new ConvexHttpClient(convexUrl);
-const sourceUsers = await client.query(api.clerkUserMigration.listUsersForProductionImport, {
+const sourceUsers = convexRun(convexUrl, "clerkUserMigration:listUsersForProductionImport", {
   secret: migrationSecret,
 });
 const usersWithAuthIdentifiers = await hydrateUsersFromDevelopmentClerk(
@@ -514,14 +511,14 @@ if (inputFile) {
 if (applyConvex) {
   if (mappings.length === 0) throw new Error("No mappings available for Convex migration");
 
-  const dryRun = await client.mutation(api.clerkUserMigration.migrateClerkUserIds, {
+  const dryRun = convexRun(convexUrl, "clerkUserMigration:migrateClerkUserIds", {
     secret: migrationSecret,
     apply: false,
     mappings,
   });
   console.log(`Convex dry run: ${summarizeMigration(dryRun)}`);
 
-  const applied = await client.mutation(api.clerkUserMigration.migrateClerkUserIds, {
+  const applied = convexRun(convexUrl, "clerkUserMigration:migrateClerkUserIds", {
     secret: migrationSecret,
     apply: true,
     confirmation: CONFIRMATION,

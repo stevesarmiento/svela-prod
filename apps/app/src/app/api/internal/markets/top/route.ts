@@ -27,9 +27,9 @@ export const GET = effectRoute(
 
       return NextResponse.json(rows, {
         headers: {
-          "Cache-Control": "public, s-maxage=60, stale-while-revalidate=3600",
+          "Cache-Control": "private, max-age=60, stale-while-revalidate=3600",
         },
       });
     }),
-  { name: "internal-markets-top" },
+  { name: "internal-markets-top", requireAuth: true },
 );

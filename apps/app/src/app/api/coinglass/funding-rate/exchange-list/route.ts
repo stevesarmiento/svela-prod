@@ -185,10 +185,10 @@ export const GET = effectRoute(
         },
         {
           headers: {
-            "Cache-Control": "public, s-maxage=20, stale-while-revalidate=10",
+            "Cache-Control": "private, max-age=20, stale-while-revalidate=10",
           },
         },
       );
     }),
-  { name: "coinglass-funding-rate" },
+  { name: "coinglass-funding-rate", requireAuth: true },
 );

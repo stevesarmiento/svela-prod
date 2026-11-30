@@ -1,3 +1,4 @@
+import { isChartDays, isCoinGeckoId } from "@/lib/api/params";
 import { Effect } from "effect";
 import { NextResponse } from "next/server";
 import { RequestValidationError } from "@/lib/effect/server/errors";
@@ -34,7 +35,14 @@ export const GET = effectRoute(
         );
       }
 
-      const payload = yield* loadMarketChart(params.id, params.days || "7");
+      const days = params.days || "7";
+      if (!isCoinGeckoId(params.id) || !isChartDays(days)) {
+        return yield* Effect.fail(
+          new RequestValidationError({ message: "Unsupported id or days" }),
+        );
+      }
+
+      const payload = yield* loadMarketChart(params.id, days);
 
       return NextResponse.json(payload, {
         status: 200,

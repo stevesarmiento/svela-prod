@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import { action, mutation, query } from "./_generated/server";
+import { action, internalMutation, mutation, query } from "./_generated/server";
 
 const sentimentValidator = v.union(
   v.literal("bullish"),
@@ -98,6 +98,44 @@ export const listNewsByCoinId = query({
   },
 });
 
+const NEWS_REFRESH_COOLDOWN_MS = 2 * 60 * 1000;
+const NEWS_COIN_ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
+
+/**
+ * Gate for the user-triggered news refreshes: the coin must be a known
+ * CoinGecko coin and not refreshed within the cooldown. Each refresh is a paid
+ * CoinGecko call plus Gemini sentiment work, so callers cannot loop it or point
+ * it at made-up ids.
+ */
+export const _claimNewsRefresh = internalMutation({
+  args: { coingeckoId: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    if (!NEWS_COIN_ID_RE.test(args.coingeckoId)) return false;
+
+    const coin = await ctx.db
+      .query("coingeckoCoins")
+      .withIndex("by_coingecko_id", (q) => q.eq("coingeckoId", args.coingeckoId))
+      .first();
+    if (!coin) return false;
+
+    const now = Date.now();
+    const jobKey = `warmup:news-view:${args.coingeckoId}`;
+    const existing = await ctx.db
+      .query("jobState")
+      .withIndex("by_job_key", (q) => q.eq("jobKey", jobKey))
+      .first();
+    if (existing && now - existing.updatedAt < NEWS_REFRESH_COOLDOWN_MS) return false;
+
+    if (existing) {
+      await ctx.db.patch(existing._id, { updatedAt: now });
+    } else {
+      await ctx.db.insert("jobState", { jobKey, cursor: undefined, createdAt: now, updatedAt: now });
+    }
+    return true;
+  },
+});
+
 export const refreshNewsForCoin = mutation({
   args: {
     coingeckoId: v.string(),
@@ -106,6 +144,11 @@ export const refreshNewsForCoin = mutation({
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Unauthorized");
+
+    const claimed: boolean = await ctx.runMutation(internal.coingeckoNews._claimNewsRefresh, {
+      coingeckoId: args.coingeckoId,
+    });
+    if (!claimed) return null;
 
     await ctx.runMutation(internal.coingeckoState._touchTrackedCoin, {
       coingeckoId: args.coingeckoId,
@@ -134,6 +177,11 @@ export const refreshNewsForCoinNow = action({
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Unauthorized");
+
+    const claimed: boolean = await ctx.runMutation(internal.coingeckoNews._claimNewsRefresh, {
+      coingeckoId: args.coingeckoId,
+    });
+    if (!claimed) return null;
 
     // Ensure this coin joins the rotation so future cron refreshes keep it warm.
     await ctx.runMutation(internal.coingeckoState._touchTrackedCoin, {

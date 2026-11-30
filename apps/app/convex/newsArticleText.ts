@@ -14,12 +14,35 @@ function isSafeHttpUrl(url: string): boolean {
 
   if (u.protocol !== "http:" && u.protocol !== "https:") return false;
   const host = u.hostname.toLowerCase();
-  if (host === "localhost" || host.endsWith(".localhost")) return false;
-  if (host === "127.0.0.1" || host === "0.0.0.0") return false;
-  if (host === "::1") return false;
-  if (/^(10\.|192\.168\.|169\.254\.)/.test(host)) return false;
-  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) return false;
+  // Publisher articles live on public domain names. Refusing every IP literal
+  // (v4, v6, and bare-number forms) and single-label or internal-only names
+  // covers loopback, private and link-local ranges without listing them.
+  if (host.includes(":") || host.startsWith("[")) return false;
+  if (/^[0-9.]+$/.test(host) || /^0x/.test(host)) return false;
+  if (!host.includes(".")) return false;
+  if (/(^|\.)(localhost|local|internal|lan|home|corp)$/.test(host)) return false;
+  if (u.username || u.password) return false;
   return true;
+}
+
+/** Read at most `maxBytes` of a response body; null when it is larger. */
+async function readTextCapped(res: Response, maxBytes: number): Promise<string | null> {
+  const reader = res.body?.getReader();
+  if (!reader) return await res.text();
+  const decoder = new TextDecoder();
+  let received = 0;
+  let text = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.byteLength;
+    if (received > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
 }
 
 function decodeHtmlEntities(text: string): string {
@@ -74,19 +97,33 @@ export async function fetchArticleText(url: string): Promise<string | null> {
   const timeout = ctrl ? setTimeout(() => ctrl.abort(), 6000) : null;
 
   try {
-    const res = await fetch(url, {
-      redirect: "follow",
-      headers: {
-        // Some publishers block default user agents.
-        "user-agent":
-          "Mozilla/5.0 (compatible; SvelaBot/1.0; +https://svela.dev)",
-        accept:
-          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      },
-      ...(ctrl ? { signal: ctrl.signal } : {}),
-    });
+    // Follow redirects by hand so every hop passes the same host check.
+    let current = url;
+    let res: Response | null = null;
+    for (let hop = 0; hop <= 3; hop++) {
+      if (!isSafeHttpUrl(current)) return null;
+      const next = await fetch(current, {
+        redirect: "manual",
+        headers: {
+          // Some publishers block default user agents.
+          "user-agent":
+            "Mozilla/5.0 (compatible; SvelaBot/1.0; +https://svela.dev)",
+          accept:
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        },
+        ...(ctrl ? { signal: ctrl.signal } : {}),
+      });
+      if (next.status >= 300 && next.status < 400) {
+        const location = next.headers.get("location");
+        if (!location) return null;
+        current = new URL(location, current).toString();
+        continue;
+      }
+      res = next;
+      break;
+    }
 
-    if (!res.ok) return null;
+    if (!res || !res.ok) return null;
 
     const ct = res.headers.get("content-type") ?? "";
     if (!ct.toLowerCase().includes("text/html")) return null;
@@ -95,7 +132,8 @@ export async function fetchArticleText(url: string): Promise<string | null> {
     // Skip very large pages.
     if (Number.isFinite(len) && len > 1_500_000) return null;
 
-    const html = await res.text();
+    // content-length is optional, so the cap is enforced while reading.
+    const html = await readTextCapped(res, 1_500_000);
     if (!html) return null;
 
     const meta = pickMetaDescription(html);

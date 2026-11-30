@@ -40,5 +40,5 @@ export const POST = effectRoute(
 
       return NextResponse.json(transformedCoins);
     }),
-  { name: "convex-search-coins" },
+  { name: "convex-search-coins", requireAuth: true },
 );

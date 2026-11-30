@@ -15,8 +15,7 @@
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { ConvexHttpClient } from "../apps/app/node_modules/convex/dist/esm/browser/index.js";
-import { api } from "../apps/app/convex/_generated/api.js";
+import { convexRun } from "./_convex-run.mjs";
 import { loadLocalEnv } from "./_env.mjs";
 
 const CLERK_API_BASE = "https://api.clerk.com/v1";
@@ -184,8 +183,7 @@ if (apply && avatarUpdates.length > 0) {
     "CLERK_MIGRATION_SECRET",
     process.env.CLERK_MIGRATION_SECRET ?? getConvexEnvValue("CLERK_MIGRATION_SECRET"),
   );
-  const client = new ConvexHttpClient(convexUrl);
-  const result = await client.mutation(api.clerkUserMigration.updateAvatarUrls, {
+  const result = convexRun(convexUrl, "clerkUserMigration:updateAvatarUrls", {
     secret: migrationSecret,
     updates: avatarUpdates,
   });

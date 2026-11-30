@@ -61,7 +61,7 @@ export const GET = effectRoute(
           }
         }, {
           headers: {
-            'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=60', // 5 minutes cache
+            'Cache-Control': 'private, max-age=300, stale-while-revalidate=60', // 5 minutes cache
           },
         });
       }
@@ -84,7 +84,7 @@ export const GET = effectRoute(
           },
         }, {
           headers: {
-            'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=30',
+            'Cache-Control': 'private, max-age=60, stale-while-revalidate=30',
           },
         });
       }
@@ -107,7 +107,7 @@ export const GET = effectRoute(
           }
         }, {
           headers: {
-            'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=30',
+            'Cache-Control': 'private, max-age=60, stale-while-revalidate=30',
           },
         });
       }

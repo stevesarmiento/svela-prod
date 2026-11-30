@@ -1,8 +1,8 @@
 import { z } from "zod";
 
 export const WatchlistGroupSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
+  id: z.string().min(1).max(64),
+  name: z.string().min(1).max(120),
 });
 
 const BuyRatioSchema = z.preprocess((value) => {
@@ -96,7 +96,7 @@ export const ActionSchema = z.discriminatedUnion("kind", [
 ]);
 
 export const RequestSchema = z.object({
-  text: z.string().min(1),
+  text: z.string().min(1).max(2000),
   surface: z.enum(["watchlist", "screener"]).optional().default("watchlist"),
   watchlistGroups: z.array(WatchlistGroupSchema).max(200),
   current: z
