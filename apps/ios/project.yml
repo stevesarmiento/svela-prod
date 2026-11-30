@@ -75,7 +75,11 @@ targets:
         NSLocalNetworkUsageDescription: Connects to the aggr.watch development server on your local network.
     entitlements:
       path: AggrWatch/App/AggrWatch.entitlements
-      properties: {}
+      properties:
+        # Lets passkeys and password autofill work against the production
+        # Clerk instance (Clerk serves the matching app-association file).
+        com.apple.developer.associated-domains:
+          - webcredentials:clerk.aggr.watch
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: watch.aggr.ios
